@@ -240,7 +240,8 @@ func parseECH(name string, s cryptobyte.String) (interface{}, bool) {
 	return nil, false
 }
 
-// QUIC transport parameters registered in RFC 9000, 9221, 9287 and 9368.
+// QUIC transport parameters registered in RFC 9000, 9221, 9287 and 9368, and
+// draft ones that clients send. A name here wins over the GREASE pattern.
 var quicParams = map[uint64]string{
 	0x00:   "original_destination_connection_id",
 	0x01:   "max_idle_timeout",
@@ -262,12 +263,17 @@ var quicParams = map[uint64]string{
 	0x11:   "version_information",
 	0x20:   "max_datagram_frame_size",
 	0x2ab2: "grease_quic_bit",
+	// draft-ietf-quic-ack-frequency: Firefox sends the older ID, which fits
+	// the GREASE pattern 31N+27; Chrome, MsQuic and quic-go the newer one.
+	0xff02de1a: "min_ack_delay",
+	0xff04de1b: "min_ack_delay",
 }
 
 // Parameters whose value is a single variable-length integer.
 var quicIntParams = map[uint64]bool{
 	0x01: true, 0x03: true, 0x04: true, 0x05: true, 0x06: true, 0x07: true,
 	0x08: true, 0x09: true, 0x0a: true, 0x0b: true, 0x0e: true, 0x20: true,
+	0xff02de1a: true, 0xff04de1b: true,
 }
 
 func quicParamName(id uint64) string {
