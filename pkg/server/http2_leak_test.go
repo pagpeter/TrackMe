@@ -37,7 +37,7 @@ func serveH2(t *testing.T, srv *Server) (addr string, done chan struct{}) {
 				return
 			}
 			go func() {
-				srv.handleHTTP2(conn, nil)
+				srv.handleHTTP2(conn, nil, nil)
 				done <- struct{}{}
 			}()
 		}
