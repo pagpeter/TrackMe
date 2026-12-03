@@ -85,7 +85,9 @@ func StartRedirectServer(host, port string) {
 
 // Timeout function
 func timeoutHandleTLSConnection(conn net.Conn) error {
-	result := make(chan error)
+	// Buffered so the handler can still deliver its result, and exit, after
+	// the timeout has stopped anyone from receiving it.
+	result := make(chan error, 1)
 	go func() {
 		result <- srv.HandleTLSConnection(conn)
 	}()
