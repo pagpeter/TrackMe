@@ -5,9 +5,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +26,15 @@ import (
 )
 
 const HTTP2_PREAMBLE = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+// Limits on what an HTTP/2 client may send before its request ends. We never
+// raise SETTINGS_MAX_FRAME_SIZE above its 16 KiB default, so the frame limit
+// leaves slack for odd clients without allowing the framer's 16 MiB default.
+const (
+	maxH2FrameSize     = 1 << 16
+	maxH2RequestFrames = 1000
+	maxH2RequestBytes  = 1 << 20
+)
 
 // parseHeaderValue safely extracts the value from a header string "key: value"
 func parseHeaderValue(header, prefix string) string {
@@ -96,6 +107,13 @@ func parseHTTP2(f *http2.Framer, c chan<- types.ParsedFrame, done <-chan struct{
 			return false
 		}
 	}
+	// A panic in this goroutine is not covered by any recover up the stack.
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("panic in HTTP/2 frame parser: %v\n%s", r, debug.Stack())
+			send(types.ParsedFrame{Type: "ERROR_CLOSE"})
+		}
+	}()
 	for {
 		frame, err := f.ReadFrame()
 		if err != nil {
@@ -157,7 +175,8 @@ func parseHTTP2(f *http2.Framer, c chan<- types.ParsedFrame, done <-chan struct{
 				}
 			}
 		case *http2.DataFrame:
-			p.Payload = frame.Data()
+			// Data is only valid until the next ReadFrame.
+			p.Payload = append([]byte(nil), frame.Data()...)
 		case *http2.WindowUpdateFrame:
 			p.Increment = frame.Increment
 		case *http2.PriorityFrame:
@@ -173,7 +192,7 @@ func parseHTTP2(f *http2.Framer, c chan<- types.ParsedFrame, done <-chan struct{
 			p.GoAway = &types.GoAway{}
 			p.GoAway.LastStreamID = frame.LastStreamID
 			p.GoAway.ErrCode = uint32(frame.ErrCode)
-			p.GoAway.DebugData = frame.DebugData()
+			p.GoAway.DebugData = append([]byte(nil), frame.DebugData()...)
 		}
 
 		if !send(p) {
@@ -191,7 +210,7 @@ func (srv *Server) HandleTLSConnection(conn net.Conn) error {
 	l := len([]byte(HTTP2_PREAMBLE))
 	request := make([]byte, l)
 
-	_, err := conn.Read(request)
+	n, err := conn.Read(request)
 	if err != nil {
 		if strings.HasSuffix(err.Error(), "unknown certificate") && srv.IsLocal() {
 			// Local development error - don't close connection
@@ -199,6 +218,15 @@ func (srv *Server) HandleTLSConnection(conn net.Conn) error {
 		}
 		return fmt.Errorf("failed to read request: %w", err)
 	}
+	// The preface can arrive split across reads.
+	if n < l && strings.HasPrefix(HTTP2_PREAMBLE, string(request[:n])) {
+		m, err := io.ReadFull(conn, request[n:])
+		if err != nil {
+			return fmt.Errorf("failed to read HTTP/2 preface: %w", err)
+		}
+		n += m
+	}
+	request = request[:n]
 
 	hs := conn.(*utls.Conn).ClientHello
 
@@ -239,12 +267,12 @@ func (srv *Server) HandleTLSConnection(conn net.Conn) error {
 	} else {
 		// Read the rest of the request
 		r2 := make([]byte, 1024-l)
-		_, err := conn.Read(r2)
+		m, err := conn.Read(r2)
 		if err != nil {
 			return fmt.Errorf("failed to read HTTP/1 request: %w", err)
 		}
 		// Append it to the first line
-		request = append(request, r2...)
+		request = append(request, r2[:m]...)
 
 		// Parse and handle the request
 		details := parseHTTP1(request)
@@ -257,6 +285,7 @@ func (srv *Server) HandleTLSConnection(conn net.Conn) error {
 }
 
 func (srv *Server) respondToHTTP1(conn net.Conn, resp types.Response) {
+	defer conn.Close()
 	var isAdmin bool
 	var res []byte
 	var ctype = "text/plain"
@@ -297,17 +326,17 @@ func (srv *Server) respondToHTTP1(conn net.Conn, resp types.Response) {
 
 	if _, err := conn.Write([]byte(res1)); err != nil {
 		log.Println("Error writing HTTP/1 data:", err)
-		return
-	}
-	if err := conn.Close(); err != nil {
-		log.Println("Error closing HTTP/1 connection:", err)
 	}
 }
 
 // https://stackoverflow.com/questions/52002623/golang-tcp-server-how-to-write-http2-data
 func (srv *Server) handleHTTP2(conn net.Conn, tlsFingerprint *types.TLSDetails, timingDetails *types.TimingDetails) {
+	// Every return closes the connection, which also ends parseHTTP2's read.
+	defer conn.Close()
+
 	// make a new framer to encode/decode frames
 	fr := http2.NewFramer(conn, conn)
+	fr.SetMaxReadFrameSize(maxH2FrameSize)
 	c := make(chan types.ParsedFrame)
 	var frames []types.ParsedFrame
 
@@ -329,6 +358,7 @@ func (srv *Server) handleHTTP2(conn net.Conn, tlsFingerprint *types.TLSDetails, 
 
 	var frame types.ParsedFrame
 	var headerFrame types.ParsedFrame
+	var received int
 	var isAdmin bool
 
 	done := make(chan struct{})
@@ -337,15 +367,14 @@ func (srv *Server) handleHTTP2(conn net.Conn, tlsFingerprint *types.TLSDetails, 
 
 	for {
 		frame = <-c
-		if frame.Type == "ERROR_CLOSE" {
-			if err := conn.Close(); err != nil {
-				log.Println("Error closing connection:", err)
-			}
-			return
-		} else if frame.Type == "ERROR" {
+		if frame.Type == "ERROR_CLOSE" || frame.Type == "ERROR" {
 			return
 		}
 		frames = append(frames, frame)
+		received += int(frame.Length)
+		if len(frames) > maxH2RequestFrames || received > maxH2RequestBytes {
+			return
+		}
 		if frame.Type == "HEADERS" {
 			headerFrame = frame
 		}
@@ -439,9 +468,6 @@ func (srv *Server) handleHTTP2(conn net.Conn, tlsFingerprint *types.TLSDetails, 
 	}
 
 	time.Sleep(time.Millisecond * 500)
-	if err := conn.Close(); err != nil {
-		log.Println("Error closing HTTP/2 connection:", err)
-	}
 }
 
 // HandleHTTP3 handles HTTP/3 requests

@@ -89,6 +89,14 @@ func timeoutHandleTLSConnection(conn net.Conn) error {
 	// the timeout has stopped anyone from receiving it.
 	result := make(chan error, 1)
 	go func() {
+		// The recover in main's accept loop does not reach this goroutine, and
+		// an unrecovered panic here would stop the whole server.
+		defer func() {
+			if r := recover(); r != nil {
+				logCrash(r)
+				result <- fmt.Errorf("panic: %v", r)
+			}
+		}()
 		result <- srv.HandleTLSConnection(conn)
 	}()
 	select {
