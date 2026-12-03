@@ -133,17 +133,27 @@ type TCPSynDetails struct {
 }
 
 type Response struct {
-	Donate      string        `json:"donate"`
-	IP          string        `json:"ip"`
-	HTTPVersion string        `json:"http_version"`
-	Path        string        `json:"-"`
-	Method      string        `json:"method"`
-	UserAgent   string        `json:"user_agent,omitempty"`
-	TLS         *TLSDetails   `json:"tls"`
-	Http1       *Http1Details `json:"http1,omitempty"`
-	Http2       *Http2Details `json:"http2,omitempty"`
-	Http3       *Http3Details `json:"http3,omitempty"`
-	TCPIP       TCPIPDetails  `json:"tcpip,omitempty"`
+	Donate      string         `json:"donate"`
+	IP          string         `json:"ip"`
+	HTTPVersion string         `json:"http_version"`
+	Path        string         `json:"-"`
+	Method      string         `json:"method"`
+	UserAgent   string         `json:"user_agent,omitempty"`
+	TLS         *TLSDetails    `json:"tls"`
+	Http1       *Http1Details  `json:"http1,omitempty"`
+	Http2       *Http2Details  `json:"http2,omitempty"`
+	Http3       *Http3Details  `json:"http3,omitempty"`
+	TCPIP       TCPIPDetails   `json:"tcpip,omitempty"`
+	Timing      *TimingDetails `json:"timing,omitempty"`
+}
+
+// TimingDetails compares the TCP round trip time, which a TCP-terminating
+// proxy answers itself, with the TLS one, which only the real client can.
+type TimingDetails struct {
+	TCPHandshakeRTTMs float64 `json:"tcp_handshake_rtt_ms,omitempty"`
+	TCPMinRTTMs       float64 `json:"tcp_min_rtt_ms,omitempty"`
+	TLSRTTMs          float64 `json:"tls_rtt_ms"`
+	ProxySuspected    *bool   `json:"proxy_suspected,omitempty"`
 }
 
 func (res Response) ToJson() string {

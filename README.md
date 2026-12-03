@@ -86,6 +86,11 @@ When packet capture is enabled with `device`, `tcpip` also contains the initial
 inbound TCP SYN as `tcp_syn` and a raw p0f-format signature as
 `p0f`.
 
+`timing` compares the kernel's TCP round trip time with the time the client
+takes to answer the server's TLS flight (`tls_rtt_ms`). A TCP-terminating proxy
+answers TCP itself, so through one the TLS reply arrives much later and
+`proxy_suspected` is set. The TCP side (and the verdict) is Linux-only.
+
 ### /api/tls
 
 Returns only the TLS data

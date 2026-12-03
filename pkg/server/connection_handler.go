@@ -14,6 +14,7 @@ import (
 
 	"github.com/pagpeter/quic-go/http3"
 	trackmehttp "github.com/pagpeter/trackme/pkg/http"
+	"github.com/pagpeter/trackme/pkg/timing"
 	"github.com/pagpeter/trackme/pkg/tls"
 	"github.com/pagpeter/trackme/pkg/types"
 	"github.com/pagpeter/trackme/pkg/utils"
@@ -186,6 +187,11 @@ func (srv *Server) HandleTLSConnection(conn net.Conn) error {
 
 	hs := conn.(*utls.Conn).ClientHello
 
+	var timingDetails *types.TimingDetails
+	if tc, ok := conn.(*utls.Conn).NetConn().(*timing.Conn); ok {
+		timingDetails = tc.Details()
+	}
+
 	parsedClientHello := tls.ParseClientHello(hs)
 	JA3Data := tls.CalculateJA3(parsedClientHello)
 	peetfp, peetprintHash := tls.CalculatePeetPrint(parsedClientHello, JA3Data)
@@ -214,7 +220,7 @@ func (srv *Server) HandleTLSConnection(conn net.Conn) error {
 
 	// Check if the first line is HTTP/2
 	if string(request) == HTTP2_PREAMBLE {
-		srv.handleHTTP2(conn, &tlsDetails)
+		srv.handleHTTP2(conn, &tlsDetails, timingDetails)
 	} else {
 		// Read the rest of the request
 		r2 := make([]byte, 1024-l)
@@ -229,6 +235,7 @@ func (srv *Server) HandleTLSConnection(conn net.Conn) error {
 		details := parseHTTP1(request)
 		details.IP = conn.RemoteAddr().String()
 		details.TLS = &tlsDetails
+		details.Timing = timingDetails
 		srv.respondToHTTP1(conn, details)
 	}
 	return nil
@@ -283,7 +290,7 @@ func (srv *Server) respondToHTTP1(conn net.Conn, resp types.Response) {
 }
 
 // https://stackoverflow.com/questions/52002623/golang-tcp-server-how-to-write-http2-data
-func (srv *Server) handleHTTP2(conn net.Conn, tlsFingerprint *types.TLSDetails) {
+func (srv *Server) handleHTTP2(conn net.Conn, tlsFingerprint *types.TLSDetails, timingDetails *types.TimingDetails) {
 	// make a new framer to encode/decode frames
 	fr := http2.NewFramer(conn, conn)
 	c := make(chan types.ParsedFrame)
@@ -362,7 +369,8 @@ func (srv *Server) handleHTTP2(conn net.Conn, tlsFingerprint *types.TLSDetails) 
 			AkamaiFingerprint:     trackmehttp.GetAkamaiFingerprint(frames),
 			AkamaiFingerprintHash: utils.GetMD5Hash(trackmehttp.GetAkamaiFingerprint(frames)),
 		},
-		TLS: tlsFingerprint,
+		TLS:    tlsFingerprint,
+		Timing: timingDetails,
 	}
 
 	var res []byte
