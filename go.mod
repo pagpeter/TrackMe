@@ -7,6 +7,7 @@ require (
 	github.com/pagpeter/quic-go v0.0.0-20260120153640-0de4e3b8377b
 	github.com/parquet-go/parquet-go v0.30.1
 	github.com/wwhtrbbtt/utls v0.0.0-20220918194152-45ee2a20799c
+	golang.org/x/crypto v0.41.0
 	golang.org/x/net v0.43.0
 	golang.org/x/sys v0.38.0
 )
@@ -23,7 +24,6 @@ require (
 	github.com/quic-go/qpack v0.5.1 // indirect
 	github.com/refraction-networking/utls v1.1.2 // indirect
 	github.com/twpayne/go-geom v1.6.1 // indirect
-	golang.org/x/crypto v0.41.0 // indirect
 	golang.org/x/mod v0.27.0 // indirect
 	golang.org/x/sync v0.16.0 // indirect
 	golang.org/x/text v0.28.0 // indirect

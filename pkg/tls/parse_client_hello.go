@@ -506,11 +506,14 @@ func parseRawExtensions(exts []Extension, chp ClientHello) ([]interface{}, Clien
 			}
 
 			tmpC := 4
-			for tmpC < length {
+			for tmpC < length && tmpC+8 <= len(d) {
 				name := d[tmpC : tmpC+4]
 				tmpC += 4
 				keyLength := hexToInt(d[tmpC:tmpC+4]) * 2
 				tmpC += 4
+				if tmpC+keyLength > len(d) {
+					break
+				}
 				data := d[tmpC : tmpC+keyLength]
 				tmpC += keyLength
 
@@ -547,12 +550,18 @@ func parseRawExtensions(exts []Extension, chp ClientHello) ([]interface{}, Clien
 			for tmpC < c.ALPSLength*2 {
 				length := hexToInt(d[tmpC:tmpC+2]) * 2
 				tmpC += 2
+				// The TLS library does not validate ALPS, so the length can lie.
+				if tmpC+length > len(d) {
+					break
+				}
 				c.Protocols = append(c.Protocols, hexToString(d[tmpC:tmpC+length]))
 				tmpC += length
 			}
 			tmp = c
 		default:
-			if types.IsGrease("0x" + strings.ToUpper(ext.Type)) {
+			if v, ok := parseNewerExtension(t, d); ok {
+				tmp = v
+			} else if types.IsGrease("0x" + strings.ToUpper(ext.Type)) {
 				tmp = struct {
 					Name string `json:"name"`
 				}{

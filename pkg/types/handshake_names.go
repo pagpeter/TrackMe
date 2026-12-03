@@ -469,6 +469,7 @@ var extensions = map[uint16]string{
 	65535: "extensionDuplicate (boringssl)",
 	65037: "extensionEncryptedClientHello (boringssl)",
 	64768: "extensionECHOuterExtensions (boringssl)",
+	51764: "trust_anchors", // draft-ietf-tls-trust-anchor-ids, Chrome's codepoint
 }
 
 func GetExtensionNameByID(id uint16) string {
