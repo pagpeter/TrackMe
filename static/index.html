@@ -337,6 +337,7 @@
             ["Method", data.method],
             ["User agent", data.user_agent],
             ["Akamai fingerprint", akamai(data)?.akamai_fingerprint],
+            ["HPACK fingerprint", data.http2?.hpack_fingerprint],
           ]),
           headers.length && block("Headers (wire order)", list(headers), copyButton(headers.join("\n"))),
           frames.length && block("HTTP/2 frames", framesTable(frames)),

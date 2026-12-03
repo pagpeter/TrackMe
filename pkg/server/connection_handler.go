@@ -227,6 +227,7 @@ func parseHTTP2(f *http2.Framer, c chan<- types.ParsedFrame, done <-chan struct{
 		for _, h := range fields {
 			blockFrames[0].Headers = append(blockFrames[0].Headers, fmt.Sprintf("%s: %s", h.Name, h.Value))
 		}
+		blockFrames[0].HeaderBlock = append([]byte(nil), block...)
 		for _, p := range blockFrames {
 			if !send(p) {
 				return
@@ -462,6 +463,7 @@ func (srv *Server) handleHTTP2(conn net.Conn, tlsFingerprint *types.TLSDetails, 
 			SendFrames:            frames,
 			AkamaiFingerprint:     trackmehttp.GetAkamaiFingerprint(frames),
 			AkamaiFingerprintHash: utils.GetMD5Hash(trackmehttp.GetAkamaiFingerprint(frames)),
+			HPACKFingerprint:      trackmehttp.HPACKFingerprint(headerFrame.HeaderBlock),
 		},
 		TLS:    tlsFingerprint,
 		Timing: timingDetails,

@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"github.com/pagpeter/quic-go/http3"
+	"github.com/pagpeter/trackme/pkg/fieldblock"
 	"github.com/pagpeter/trackme/pkg/types"
-	"golang.org/x/net/http2/hpack"
 )
 
 // isGrease reports whether id is a reserved HTTP/3 stream, frame or setting
@@ -116,106 +116,46 @@ func Settings(data []byte) []types.Http3SettingPair {
 	return settings
 }
 
-// prefixInt reads an integer with an n-bit prefix, RFC 7541 5.1.
-func (r *reader) prefixInt(n uint) uint64 {
-	max := uint64(1)<<n - 1
-	v := uint64(r.byte()) & max
-	if v < max {
-		return v
-	}
-	for shift := uint(0); r.ok(); shift += 7 {
-		b := r.byte()
-		if shift > 56 {
-			r.bad = true
-			return 0
-		}
-		v += uint64(b&0x7f) << shift
-		if b&0x80 == 0 {
-			return v
-		}
-	}
-	return 0
-}
-
-func (r *reader) peek() byte {
-	if len(r.b) == 0 {
-		r.bad = true
-		return 0
-	}
-	return r.b[0]
-}
-
-// huffmanUse counts how a client chose between Huffman and raw strings.
-type huffmanUse struct{ huffman, raw, notShortest int }
-
-// string reads a string literal whose length has an n-bit prefix and whose
-// Huffman flag is the bit above it.
-func (r *reader) string(n uint, use *huffmanUse) bool {
-	huffman := r.peek()&(1<<n) != 0
-	b := r.bytes(r.prefixInt(n))
-	if !r.ok() {
-		return false
-	}
-	raw, coded := len(b), len(b)
-	if huffman {
-		s, err := hpack.HuffmanDecodeToString(b)
-		if err != nil {
-			r.bad = true
-			return false
-		}
-		raw = len(s)
-		use.huffman++
-	} else {
-		coded = int(hpack.HuffmanEncodeLength(string(b)))
-		use.raw++
-	}
-	if (huffman && coded > raw) || (!huffman && coded < raw) {
-		use.notShortest++
-	}
-	return huffman
-}
-
 // QPACK describes the encoding of a request's header block, RFC 9204 4.5.
 // names are the field names in order, as decoded; they are left out if they
 // do not match the field lines.
 func QPACK(block []byte, names []string) *types.QPACKDetails {
-	r := &reader{b: block}
+	r := fieldblock.NewReader(block)
 	d := &types.QPACKDetails{}
-	d.RequiredInsertCount = r.prefixInt(8)
-	sign := r.peek()&0x80 != 0
-	delta := int64(r.prefixInt(7))
+	d.RequiredInsertCount = r.Int(8)
+	sign := r.Peek()&0x80 != 0
+	delta := int64(r.Int(7))
 	d.Base = int64(d.RequiredInsertCount) + delta
 	if sign {
 		d.Base = int64(d.RequiredInsertCount) - delta - 1
 	}
-	var use huffmanUse
-	for len(r.b) > 0 && r.ok() {
+	for r.Len() > 0 && r.OK() {
 		var f types.QPACKField
-		switch b := r.peek(); {
+		switch b := r.Peek(); {
 		case b&0x80 != 0: // 1Txxxxxx
 			f.Representation, f.Dynamic = "indexed", b&0x40 == 0
-			f.Index = ptr(r.prefixInt(6))
+			f.Index = ptr(r.Int(6))
 		case b&0xc0 == 0x40: // 01NTxxxx
 			f.Representation, f.NeverIndexed, f.Dynamic = "name_reference", b&0x20 != 0, b&0x10 == 0
-			f.Index = ptr(r.prefixInt(4))
-			f.HuffmanValue = r.string(7, &use)
+			f.Index = ptr(r.Int(4))
+			f.HuffmanValue = r.String(7)
 		case b&0xe0 == 0x20: // 001NHxxx
 			f.Representation, f.NeverIndexed = "literal", b&0x10 != 0
-			f.HuffmanName = r.string(3, &use)
-			f.HuffmanValue = r.string(7, &use)
+			f.HuffmanName = r.String(3)
+			f.HuffmanValue = r.String(7)
 		case b&0xf0 == 0x10: // 0001xxxx
 			f.Representation, f.Dynamic = "post_base_indexed", true
-			f.Index = ptr(r.prefixInt(4))
+			f.Index = ptr(r.Int(4))
 		default: // 0000Nxxx
 			f.Representation, f.NeverIndexed, f.Dynamic = "post_base_name_reference", b&0x08 != 0, true
-			f.Index = ptr(r.prefixInt(3))
-			f.HuffmanValue = r.string(7, &use)
+			f.Index = ptr(r.Int(3))
+			f.HuffmanValue = r.String(7)
 		}
-		if r.ok() {
+		if r.OK() {
 			d.Fields = append(d.Fields, f)
 		}
 	}
-	if !r.ok() {
+	if !r.OK() {
 		return nil
 	}
 	if len(names) == len(d.Fields) {
@@ -223,16 +163,7 @@ func QPACK(block []byte, names []string) *types.QPACKDetails {
 			d.Fields[i].Name = names[i]
 		}
 	}
-	switch {
-	case use.raw == 0:
-		d.Huffman = "all"
-	case use.huffman == 0:
-		d.Huffman = "none"
-	case use.notShortest == 0:
-		d.Huffman = "if_shorter"
-	default:
-		d.Huffman = "mixed"
-	}
+	d.Huffman = r.Huffman()
 	return d
 }
 
