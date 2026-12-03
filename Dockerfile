@@ -1,4 +1,4 @@
-FROM golang:1.24-alpine
+FROM golang:1.26-alpine
 
 RUN apk add build-base
 RUN apk add libpcap-dev

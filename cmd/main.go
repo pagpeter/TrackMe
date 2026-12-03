@@ -15,6 +15,7 @@ import (
 
 	"github.com/pagpeter/quic-go"
 	"github.com/pagpeter/quic-go/http3"
+	"github.com/pagpeter/trackme/pkg/quicfp"
 	"github.com/pagpeter/trackme/pkg/server"
 	"github.com/pagpeter/trackme/pkg/tcp"
 	"github.com/pagpeter/trackme/pkg/timing"
@@ -124,8 +125,10 @@ func StartHTTP3Server(host string, port int) {
 		Addr:      addr,
 		TLSConfig: h3TLSConfig,
 		QUICConfig: &quic.Config{
-			Allow0RTT: true,
+			Allow0RTT:             true,
+			RecordReceivedPackets: quicfp.RecordPackets,
 		},
+		ConnContext: server.QUICConnContext,
 	}
 
 	log.Println("Starting HTTP/3 server on", addr)

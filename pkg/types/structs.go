@@ -43,11 +43,128 @@ type Http3Details struct {
 	SupportsDatagrams                  bool               `json:"supports_datagrams"`
 	SupportsStreamResetPartialDelivery bool               `json:"supports_stream_reset_partial_delivery"`
 	Version                            uint32             `json:"version"`
-	GSO                                bool               `json:"gso"`
 	Settings                           []Http3SettingPair `json:"settings"`
 	AkamaiFingerprint                  string             `json:"akamai_fingerprint"`
 	AkamaiFingerprintHash              string             `json:"akamai_fingerprint_hash"`
 	Headers                            []string           `json:"headers,omitempty"`
+	// QUIC describes the client's first packets.
+	QUIC *QUICDetails `json:"quic,omitempty"`
+	// UniStreams are the unidirectional streams the client opened, by stream ID.
+	UniStreams []Http3UniStream `json:"uni_streams,omitempty"`
+	// ControlStream holds the frames on the client's control stream that
+	// arrived before the request was answered.
+	ControlStream []Http3Frame `json:"control_stream,omitempty"`
+	// QPACK describes how the request's header block was encoded.
+	QPACK *QPACKDetails `json:"qpack,omitempty"`
+	// StreamFingerprint is uni stream types|control stream frame types|QPACK
+	// Huffman use, with GREASE values replaced by "GREASE".
+	StreamFingerprint string `json:"stream_fingerprint,omitempty"`
+}
+
+type QUICDetails struct {
+	// Fingerprint is version|DCID length,SCID length|first packet number|
+	// size of the first datagram|frame types in the first flight, sorted|
+	// packet number spaces.
+	Fingerprint     string       `json:"fingerprint"`
+	FingerprintHash string       `json:"fingerprint_hash"`
+	Initial         *QUICInitial `json:"initial,omitempty"`
+	// PacketNumberSpaces is "shared" if the client numbers all its packets
+	// with one counter, "separate" if it counts per packet number space.
+	PacketNumberSpaces string       `json:"packet_number_spaces,omitempty"`
+	Packets            []QUICPacket `json:"packets"`
+	MinRTTMs           float64      `json:"min_rtt_ms"`
+	SmoothedRTTMs      float64      `json:"smoothed_rtt_ms"`
+}
+
+// QUICInitial is the header of the client's first Initial packet.
+type QUICInitial struct {
+	Version            string `json:"version"`
+	DCIDLength         int    `json:"dcid_length"`
+	SCIDLength         int    `json:"scid_length"`
+	TokenLength        int    `json:"token_length"`
+	PacketNumber       int64  `json:"packet_number"`
+	PacketNumberLength int    `json:"packet_number_length"`
+	DatagramSize       int    `json:"datagram_size"`
+	// Packets is the number of Initial packets in the client's first flight,
+	// sent before it heard from the server.
+	Packets int `json:"packets"`
+}
+
+type QUICPacket struct {
+	Type         string `json:"type"`
+	PacketNumber int64  `json:"packet_number"`
+	Size         int    `json:"size"`
+	DatagramSize int    `json:"datagram_size"`
+	// CoalescedIndex is the packet's position in its UDP datagram.
+	CoalescedIndex int     `json:"coalesced_index,omitempty"`
+	ECN            string  `json:"ecn"`
+	TimeMs         float64 `json:"time_ms"`
+	// SpinBit and KeyPhase are only set for 1-RTT packets.
+	SpinBit  *bool       `json:"spin_bit,omitempty"`
+	KeyPhase *int        `json:"key_phase,omitempty"`
+	Frames   []QUICFrame `json:"frames"`
+}
+
+// QUICFrame is a frame as received, with the fields that tell clients
+// apart. Consecutive PADDING bytes are one frame whose length is their count.
+type QUICFrame struct {
+	Type     string  `json:"type"`
+	StreamID *uint64 `json:"stream_id,omitempty"`
+	Offset   *uint64 `json:"offset,omitempty"`
+	Length   int     `json:"length,omitempty"`
+	Fin      bool    `json:"fin,omitempty"`
+	// Maximum is the limit in MAX_* and *_BLOCKED frames.
+	Maximum *uint64 `json:"maximum,omitempty"`
+
+	LargestAcked *uint64  `json:"largest_acked,omitempty"`
+	AckDelay     *uint64  `json:"ack_delay,omitempty"`
+	AckRanges    int      `json:"ack_ranges,omitempty"`
+	ECNCounts    []uint64 `json:"ecn_counts,omitempty"` // ECT(0), ECT(1), CE
+
+	Sequence           *uint64 `json:"sequence,omitempty"`
+	RetirePriorTo      *uint64 `json:"retire_prior_to,omitempty"`
+	ConnectionIDLength int     `json:"connection_id_length,omitempty"`
+
+	ErrorCode *uint64 `json:"error_code,omitempty"`
+}
+
+type Http3UniStream struct {
+	StreamID uint64 `json:"stream_id"`
+	Type     string `json:"type"`
+	ID       uint64 `json:"id"`
+}
+
+type Http3Frame struct {
+	Type   string `json:"type"`
+	ID     uint64 `json:"id"`
+	Length uint64 `json:"length"`
+	// PRIORITY_UPDATE
+	PrioritizedElementID *uint64 `json:"prioritized_element_id,omitempty"`
+	Priority             string  `json:"priority,omitempty"`
+	// GOAWAY, MAX_PUSH_ID, CANCEL_PUSH
+	Value *uint64 `json:"value,omitempty"`
+}
+
+type QPACKDetails struct {
+	RequiredInsertCount uint64       `json:"required_insert_count"`
+	Base                int64        `json:"base"`
+	Fields              []QPACKField `json:"fields"`
+	// Huffman is "all", "none", "if_shorter" (whichever encoding of each
+	// string is shorter) or "mixed".
+	Huffman string `json:"huffman"`
+}
+
+// QPACKField is one field line of a header block, RFC 9204 4.5.
+type QPACKField struct {
+	Name string `json:"name,omitempty"`
+	// Representation is "indexed", "name_reference", "literal",
+	// "post_base_indexed" or "post_base_name_reference".
+	Representation string  `json:"representation"`
+	Dynamic        bool    `json:"dynamic,omitempty"`
+	Index          *uint64 `json:"index,omitempty"`
+	NeverIndexed   bool    `json:"never_indexed,omitempty"`
+	HuffmanName    bool    `json:"huffman_name,omitempty"`
+	HuffmanValue   bool    `json:"huffman_value,omitempty"`
 }
 
 // Http3SettingPair represents a single HTTP/3 setting for fingerprinting
