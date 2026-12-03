@@ -1,10 +1,12 @@
 package tcp
 
 import (
+	"encoding/hex"
 	"fmt"
 	"log"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/gopacket"
@@ -39,14 +41,19 @@ func parseIP(packet gopacket.Packet) *types.IPDetails {
 	} else {
 		// IPv4
 		ip := packet.Layer(layers.LayerTypeIPv4).(*layers.IPv4)
-		return &types.IPDetails{
-			DstIp:     ip.DstIP.String(),
-			SrcIP:     ip.SrcIP.String(),
-			ID:        int(ip.Id),
-			TOS:       int(ip.TOS),
-			TTL:       int(ip.TTL),
-			IPVersion: 4,
+		d := &types.IPDetails{
+			DstIp:       ip.DstIP.String(),
+			SrcIP:       ip.SrcIP.String(),
+			ID:          int(ip.Id),
+			TOS:         int(ip.TOS),
+			TTL:         int(ip.TTL),
+			TotalLength: int(ip.Length),
+			IPVersion:   4,
 		}
+		if ip.Flags&layers.IPv4DontFragment != 0 {
+			d.DF = 1
+		}
+		return d
 	}
 }
 
@@ -82,33 +89,66 @@ func SniffTCP(device string, tlsPort int, srv *server.Server) {
 				}
 				continue
 			}
-			if !tcp.ACK {
+			if !tcp.ACK || tcp.SYN || tcp.RST {
 				continue
 			}
-
-			pack := types.TCPIPDetails{
-				CapLen:  packet.Metadata().CaptureLength,
-				DstPort: int(tcp.DstPort),
-				SrcPort: int(tcp.SrcPort),
-				IP:      *ip,
-				TCP: types.TCPDetails{
-					Ack:          int(tcp.Ack),
-					Checksum:     int(tcp.Checksum),
-					Options:      parseTCPOptions(tcp.Options),
-					OptionsOrder: parseTCPOptionsOrder(tcp.Options),
-					Seq:          int(tcp.Seq),
-					Window:       int(tcp.Window),
-				},
-			}
-			srv.GetTCPFingerprints().Store(src, pack)
+			srv.StoreTCPAck(src, func() types.TCPIPDetails { return parseTCPAck(packet, ip, tcp) })
 		}
 	}
 }
 
-func parseTCPOptions(_ []layers.TCPOption) string {
-	return ""
+// parseTCPAck describes the client's first packet after its SYN, which
+// normally ends the handshake.
+func parseTCPAck(packet gopacket.Packet, ip *types.IPDetails, tcp *layers.TCP) types.TCPIPDetails {
+	var rawOptions []byte
+	if len(tcp.Contents) > 20 {
+		rawOptions = tcp.Contents[20:]
+	}
+	options := parseSYNOptions(rawOptions)
+	d := types.TCPIPDetails{
+		CapLen:  packet.Metadata().CaptureLength,
+		DstPort: int(tcp.DstPort),
+		SrcPort: int(tcp.SrcPort),
+		IP:      *ip,
+		TCP: types.TCPDetails{
+			Ack:           int(tcp.Ack),
+			Checksum:      int(tcp.Checksum),
+			Flags:         tcpFlags(tcp),
+			HeaderLength:  int(tcp.DataOffset) * 4,
+			Options:       hex.EncodeToString(rawOptions),
+			OptionsOrder:  strings.Join(options.names, ","),
+			Seq:           int(tcp.Seq),
+			URP:           int(tcp.Urgent),
+			Window:        int(tcp.Window),
+			PayloadLength: payloadLength(packet, tcp),
+		},
+	}
+	if options.timestamps {
+		d.TCP.Timestamp = int(options.timestampValue)
+		d.TCP.TimestampEchoReply = int(options.timestampEcho)
+	}
+	return d
 }
 
-func parseTCPOptionsOrder(_ []layers.TCPOption) string {
-	return ""
+// tcpFlags is the flags field, with NS as bit 8.
+func tcpFlags(tcp *layers.TCP) int {
+	var flags int
+	for i, set := range []bool{tcp.FIN, tcp.SYN, tcp.RST, tcp.PSH, tcp.ACK, tcp.URG, tcp.ECE, tcp.CWR, tcp.NS} {
+		if set {
+			flags |= 1 << i
+		}
+	}
+	return flags
+}
+
+// payloadLength is the length of the segment's data, taken from the headers
+// since the capture keeps only the start of a packet.
+func payloadLength(packet gopacket.Packet, tcp *layers.TCP) int {
+	n := len(tcp.Payload)
+	if ip, ok := packet.Layer(layers.LayerTypeIPv4).(*layers.IPv4); ok {
+		n = int(ip.Length) - int(ip.IHL)*4 - int(tcp.DataOffset)*4
+	} else if ip, ok := packet.Layer(layers.LayerTypeIPv6).(*layers.IPv6); ok && ip.NextHeader == layers.IPProtocolTCP {
+		n = int(ip.Length) - int(tcp.DataOffset)*4
+	}
+	return max(n, 0)
 }

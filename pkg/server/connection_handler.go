@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -102,6 +103,10 @@ func parseHTTP1(request []byte) types.Response {
 // as soon as done is closed, since nobody reads c after that: the handler
 // stops at the request's END_STREAM, and a send nobody receives blocks for
 // good.
+//
+// A header block split over HEADERS and CONTINUATION frames is passed on once
+// it is complete, with the decoded headers on the HEADERS frame. The framer
+// makes sure nothing else comes between them.
 func parseHTTP2(f *http2.Framer, c chan<- types.ParsedFrame, done <-chan struct{}) {
 	send := func(p types.ParsedFrame) bool {
 		select {
@@ -118,6 +123,10 @@ func parseHTTP2(f *http2.Framer, c chan<- types.ParsedFrame, done <-chan struct{
 			send(types.ParsedFrame{Type: "ERROR_CLOSE"})
 		}
 	}()
+	// The HPACK dynamic table lives as long as the connection.
+	dec := hpack.NewDecoder(4096, nil)
+	var block []byte                    // the header block read so far
+	var blockFrames []types.ParsedFrame // its HEADERS and CONTINUATION frames
 	for {
 		frame, err := f.ReadFrame()
 		if err != nil {
@@ -156,18 +165,7 @@ func parseHTTP2(f *http2.Framer, c chan<- types.ParsedFrame, done <-chan struct{
 				return nil
 			})
 		case *http2.HeadersFrame:
-			d := hpack.NewDecoder(4096, func(hf hpack.HeaderField) {})
-			d.SetEmitEnabled(true)
-			h2Headers, err := d.DecodeFull(frame.HeaderBlockFragment())
-			if err != nil {
-				send(types.ParsedFrame{Type: "ERROR_CLOSE"})
-				return
-			}
-
-			for _, h := range h2Headers {
-				headerStr := fmt.Sprintf("%s: %s", h.Name, h.Value)
-				p.Headers = append(p.Headers, headerStr)
-			}
+			block = append(block[:0], frame.HeaderBlockFragment()...)
 			if frame.HasPriority() {
 				prio := types.Priority{}
 				p.Priority = &prio
@@ -178,6 +176,8 @@ func parseHTTP2(f *http2.Framer, c chan<- types.ParsedFrame, done <-chan struct{
 					p.Priority.Exclusive = 1
 				}
 			}
+		case *http2.ContinuationFrame:
+			block = append(block, frame.HeaderBlockFragment()...)
 		case *http2.DataFrame:
 			// Data is only valid until the next ReadFrame.
 			p.Payload = append([]byte(nil), frame.Data()...)
@@ -199,9 +199,40 @@ func parseHTTP2(f *http2.Framer, c chan<- types.ParsedFrame, done <-chan struct{
 			p.GoAway.DebugData = append([]byte(nil), frame.DebugData()...)
 		}
 
-		if !send(p) {
+		var ended bool
+		switch frame := frame.(type) {
+		case *http2.HeadersFrame:
+			ended = frame.HeadersEnded()
+		case *http2.ContinuationFrame:
+			ended = frame.HeadersEnded()
+		default:
+			if !send(p) {
+				return
+			}
+			continue
+		}
+		blockFrames = append(blockFrames, p)
+		if !ended {
+			if len(block) > maxH2RequestBytes || len(blockFrames) > maxH2RequestFrames {
+				send(types.ParsedFrame{Type: "ERROR_CLOSE"})
+				return
+			}
+			continue
+		}
+		fields, err := dec.DecodeFull(block)
+		if err != nil {
+			send(types.ParsedFrame{Type: "ERROR_CLOSE"})
 			return
 		}
+		for _, h := range fields {
+			blockFrames[0].Headers = append(blockFrames[0].Headers, fmt.Sprintf("%s: %s", h.Name, h.Value))
+		}
+		for _, p := range blockFrames {
+			if !send(p) {
+				return
+			}
+		}
+		blockFrames = blockFrames[:0]
 	}
 }
 
@@ -364,6 +395,9 @@ func (srv *Server) handleHTTP2(conn net.Conn, tlsFingerprint *types.TLSDetails, 
 	var headerFrame types.ParsedFrame
 	var received int
 	var isAdmin bool
+	// The request ends with END_STREAM, but a header block that carries it
+	// goes on in CONTINUATION frames until END_HEADERS.
+	var endStream, inHeaderBlock bool
 
 	done := make(chan struct{})
 	defer close(done)
@@ -379,10 +413,20 @@ func (srv *Server) handleHTTP2(conn net.Conn, tlsFingerprint *types.TLSDetails, 
 		if len(frames) > maxH2RequestFrames || received > maxH2RequestBytes {
 			return
 		}
-		if frame.Type == "HEADERS" {
-			headerFrame = frame
+		switch frame.Type {
+		case "HEADERS":
+			// Trailers come in a later HEADERS frame.
+			if headerFrame.Type == "" {
+				headerFrame = frame
+			}
+			fallthrough
+		case "CONTINUATION":
+			inHeaderBlock = !slices.Contains(frame.Flags, "EndHeaders (0x4)")
 		}
-		if len(frame.Flags) > 0 && frame.Flags[0] == "EndStream (0x1)" {
+		if frame.Type == "HEADERS" || frame.Type == "DATA" {
+			endStream = endStream || slices.Contains(frame.Flags, "EndStream (0x1)")
+		}
+		if endStream && !inHeaderBlock {
 			break
 		}
 	}

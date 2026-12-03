@@ -120,7 +120,9 @@ func TestHTTP2ConnectionsDoNotLeaveTheParserBehind(t *testing.T) {
 		}
 	}
 
-	if !waitFor(2*time.Second, func() bool { return parsers() == before }) {
+	// Parsers of earlier tests may still be winding down when before is
+	// counted, so the count can end up below it.
+	if !waitFor(2*time.Second, func() bool { return parsers() <= before }) {
 		t.Errorf("%d parseHTTP2 goroutines are still running after %d connections finished", parsers()-before, conns)
 	}
 }

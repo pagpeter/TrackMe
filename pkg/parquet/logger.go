@@ -79,6 +79,7 @@ type TCP struct {
 	TimestampEchoReply int64  `parquet:"timestamp_echo_reply"`
 	URP                int64  `parquet:"urp"`
 	Window             int64  `parquet:"window"`
+	PayloadLength      int64  `parquet:"payload_length"`
 }
 
 const (
@@ -240,6 +241,7 @@ func tcpipFromResponse(d types.TCPIPDetails, logIPs bool) TCPIP {
 			TimestampEchoReply: int64(d.TCP.TimestampEchoReply),
 			URP:                int64(d.TCP.URP),
 			Window:             int64(d.TCP.Window),
+			PayloadLength:      int64(d.TCP.PayloadLength),
 		},
 	}
 	if logIPs {

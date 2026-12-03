@@ -212,7 +212,11 @@ type TCPDetails struct {
 	TimestampEchoReply int    `json:"timestamp_echo_reply,omitempty"`
 	URP                int    `json:"urp,omitempty"`
 	Window             int    `json:"window,omitempty"`
+	PayloadLength      int    `json:"payload_length,omitempty"`
 }
+
+// TCPIPDetails describes the client's first packet after its SYN, which
+// normally ends the TCP handshake.
 type TCPIPDetails struct {
 	CapLen    int            `json:"cap_length,omitempty"`
 	DstPort   int            `json:"dst_port,omitempty"`
