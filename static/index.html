@@ -1,6 +1,7 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
   <head>
+    <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
@@ -11,404 +12,603 @@
       content="JA3, JA4, TCP fingerprinting, JA4 fingerprinting api, tls fingerprinting, http2 fingerprinting, akamai fingerprinting, cloudflare fingerprinting, bypass ja3, spoof ja3"
     />
     <meta name="og:site_name" content="TrackMe - Fingerprinting API" />
-    <meta charset="utf-8" />
     <title>TrackMe | Home</title>
     <script src="https://cdn.tailwindcss.com"></script>
-
-    <style>
-      * {
-        transition-property: all;
-        transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-        transition-duration: 150ms;
+    <style type="text/tailwindcss">
+      .card {
+        @apply rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900;
+      }
+      .section-title {
+        @apply mb-4 text-sm font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400;
+      }
+      .label {
+        @apply text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400;
+      }
+      .link {
+        @apply text-indigo-600 hover:underline dark:text-indigo-400;
+      }
+      summary::-webkit-details-marker {
+        display: none;
       }
     </style>
     <script>
-      const insert = (data) => {
-        d = document;
+      const VERSIONS = { 769: "TLS 1.0", 770: "TLS 1.1", 771: "TLS 1.2", 772: "TLS 1.3" };
+      const HTTP_NAMES = { h3: "HTTP/3", h2: "HTTP/2" };
+      const CHEVRON =
+        '<svg class="h-4 w-4 shrink-0 text-zinc-400 transition-transform group-open:rotate-90" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M7.2 14.8a.75.75 0 0 1 0-1.06L10.94 10 7.2 6.27a.75.75 0 1 1 1.06-1.06l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0Z" clip-rule="evenodd"/></svg>';
 
-        let groups = [];
-        let protos = [];
-        let versions = [];
-        data.tls.extensions.forEach((ext) => {
-          if (ext.name == "supported_groups (10)") {
-            groups = ext.supported_groups;
-          } else if (
-            ext.name == "application_layer_protocol_negotiation (16)"
-          ) {
-            protos = ext.protocols;
-          } else if (ext.name == "supported_versions (43)") {
-            ext.versions.forEach((elem) => {
-              if (!elem.startsWith("TLS_GREASE")) versions.push(elem);
-            });
+      // Everything taken from the request is rendered through textContent.
+      const el = (tag, cls, text) => {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text !== undefined && text !== null) e.textContent = text;
+        return e;
+      };
+      const isEmpty = (v) =>
+        v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
+      const fmt = (v) =>
+        Array.isArray(v)
+          ? v.map(fmt).join(", ")
+          : v && typeof v === "object"
+          ? Object.entries(v).map(([k, x]) => `${k}: ${fmt(x)}`).join(", ")
+          : String(v);
+      const tlsVersion = (v) => VERSIONS[v] || v;
+      const httpName = (v) => HTTP_NAMES[v] || v;
+      const notGrease = (v) => !String(v).includes("GREASE");
+      const yesNo = (b) => (b === undefined || b === null ? undefined : b ? "yes" : "no");
+      const ms = (v) => (isEmpty(v) ? undefined : `${v} ms`);
+
+      const copyButton = (value) => {
+        const b = el(
+          "button",
+          "shrink-0 rounded-md px-2 py-1 text-xs font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100",
+          "Copy"
+        );
+        b.type = "button";
+        b.onclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          navigator.clipboard?.writeText(value).then(() => {
+            b.textContent = "Copied";
+            setTimeout(() => (b.textContent = "Copy"), 1200);
+          });
+        };
+        return b;
+      };
+
+      const list = (items, ordered = true) => {
+        const l = el(
+          ordered ? "ol" : "ul",
+          "space-y-0.5 font-mono text-sm" + (ordered ? " list-decimal pl-8 marker:text-zinc-400" : "")
+        );
+        items.forEach((i) => l.append(el("li", "break-all", fmt(i))));
+        return l;
+      };
+
+      const kv = (pairs) => {
+        const dl = el("dl", "grid grid-cols-1 gap-x-8 gap-y-2 text-sm sm:grid-cols-[max-content_minmax(0,1fr)]");
+        pairs
+          .filter(([, v]) => !isEmpty(v))
+          .forEach(([k, v]) => {
+            dl.append(el("dt", "text-zinc-500 dark:text-zinc-400", k));
+            const dd = el("dd", "min-w-0 break-all font-mono");
+            dd.append(Array.isArray(v) ? list(v, false) : el("span", "", fmt(v)));
+            dl.append(dd);
+          });
+        return dl;
+      };
+
+      const block = (title, child, action) => {
+        const w = el("div", "min-w-0");
+        const h = el("div", "mb-2 flex items-center justify-between gap-2");
+        h.append(el("h4", "label", title));
+        if (action) h.append(action);
+        w.append(h, child);
+        return w;
+      };
+
+      const grid = (...children) => {
+        const g = el("div", "grid grid-cols-1 gap-6 md:grid-cols-2");
+        children.filter(Boolean).forEach((c) => g.append(c));
+        return g;
+      };
+
+      const section = (title, meta, children) => {
+        const d = el("details", "group card overflow-hidden");
+        const s = el(
+          "summary",
+          "flex cursor-pointer list-none select-none items-center gap-3 px-4 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/50"
+        );
+        s.insertAdjacentHTML("beforeend", CHEVRON);
+        s.append(
+          el("span", "font-medium", title),
+          el("span", "ml-auto truncate text-sm text-zinc-500 dark:text-zinc-400", meta)
+        );
+        const body = el("div", "space-y-6 border-t border-zinc-200 px-4 py-4 dark:border-zinc-800");
+        children.filter(Boolean).forEach((c) => body.append(c));
+        d.append(s, body);
+        return d;
+      };
+
+      const note = (text) => el("p", "text-sm text-zinc-500 dark:text-zinc-400", text);
+
+      const fingerprintCard = (label, hash, raw, wide) => {
+        const c = el("div", "card flex min-w-0 flex-col p-4" + (wide ? " sm:col-span-2" : ""));
+        const top = el("div", "flex items-center justify-between gap-2");
+        top.append(el("span", "label", label));
+        if (hash || raw) top.append(copyButton(hash || raw));
+        c.append(top, el("p", "mt-1 break-all font-mono text-lg", hash || raw || "—"));
+        if (hash && raw) {
+          const r = el(
+            "p",
+            "mt-2 line-clamp-2 cursor-pointer break-all font-mono text-xs text-zinc-500 dark:text-zinc-400",
+            raw
+          );
+          r.title = "Click to expand";
+          r.onclick = () => r.classList.toggle("line-clamp-2");
+          c.append(r);
+        }
+        return c;
+      };
+
+      const chip = (text, cls) =>
+        el(
+          "span",
+          "rounded-full border px-3 py-1 text-sm " +
+            (cls || "border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"),
+          text
+        );
+
+      const requestHeaders = (data) => {
+        if (data.http_version === "h2")
+          return data.http2?.sent_frames?.find((f) => f.frame_type === "HEADERS")?.headers || [];
+        if (data.http_version === "h3") return data.http3?.headers || [];
+        return data.http1?.headers || [];
+      };
+
+      const akamai = (data) =>
+        data.http_version === "h3" ? data.http3 : data.http_version === "h2" ? data.http2 : null;
+
+      const tlsSection = (tls) => {
+        if (!tls) return section("TLS", "Not available", [note("No TLS ClientHello was captured for this request.")]);
+        const exts = tls.extensions || [];
+        const ext = (name) => exts.find((e) => e.name?.startsWith(name + " ("));
+
+        const extensions = el("div", "space-y-1");
+        exts.forEach((e, i) => {
+          const { name, ...fields } = e;
+          const title = `${i + 1}. ${name || "0x" + e.Type}`;
+          if (Object.keys(fields).length === 0) {
+            extensions.append(el("div", "pl-6 font-mono text-sm", title));
+            return;
           }
+          const d = el("details", "group/ext");
+          const s = el(
+            "summary",
+            "flex cursor-pointer list-none items-center gap-2 font-mono text-sm hover:text-indigo-600 dark:hover:text-indigo-400"
+          );
+          s.insertAdjacentHTML("beforeend", CHEVRON.replace("group-open:", "group-open/ext:"));
+          s.append(el("span", "break-all", title));
+          const body = el("div", "mb-2 ml-6 mt-1 rounded-lg bg-zinc-50 p-3 dark:bg-zinc-800/50");
+          body.append(kv(Object.entries(fields)));
+          d.append(s, body);
+          extensions.append(d);
         });
 
-        d.getElementById("ja3-hash").innerText = data.tls.ja3_hash;
-        d.getElementById("ja3").innerText = data.tls.ja3;
-        d.getElementById("p0f").innerText = data.tcpip?.p0f || "-";
+        const groups = ext("supported_groups")?.supported_groups || [];
+        const sigAlgs = ext("signature_algorithms")?.signature_algorithms || [];
 
-        d.getElementById("ja4").innerText = data.tls.ja4;
-
-        d.getElementById("ttl").innerText = data.tcpip?.ip?.ttl || "-";
-
-        d.getElementById("akamai-hash").innerText =
-          data.http3?.akamai_fingerprint_hash || data.http2?.akamai_fingerprint_hash || "-";
-        d.getElementById("akamai").innerText =
-          data.http3?.akamai_fingerprint || data.http2?.akamai_fingerprint || "-";
-        // Update Akamai label based on protocol
-        if (data.http_version == "h3") {
-          d.getElementById("akamai-label").innerText = "Akamai HTTP/3 fingerprint";
-        } else if (data.http_version == "h2") {
-          d.getElementById("akamai-label").innerText = "Akamai HTTP/2 fingerprint";
-        } else {
-          d.getElementById("akamai-label").innerText = "Akamai HTTP fingerprint";
-        }
-
-        d.getElementById("peetprint-hash").innerText = data.tls.peetprint_hash;
-        d.getElementById("peetprint").innerText = data.tls.peetprint;
-
-        d.getElementById("tls-version").innerText =
-          data.tls.tls_version_negotiated;
-        d.getElementById("http-version").innerText =
-          data.http_version == "h3" ? "HTTP/3" : (data.http_version == "h2" ? "HTTP/2" : "HTTP/1.1");
-        d.getElementById("tls-versions").innerText = versions.join(", ");
-        d.getElementById("http-versions").innerText = protos.join(", ");
-        if (data.http_version == "h2" && data.http2) {
-          d.getElementById("h2-frames").innerText = data.http2.sent_frames.length;
-        } else if (data.http_version == "h3" && data.http3) {
-          d.getElementById("h2-frames").innerText = data.http3.settings?.length || "N/A";
-          d.getElementById("h2-frames-label").innerText = "HTTP/3 settings";
-        } else {
-          d.getElementById("h2-frames").innerText = "N/A";
-        }
-
-        // Cipher suites
-        cipherTable = d.getElementById("cipher-suites");
-        data.tls.ciphers.forEach((suite, i) => {
-          cipherTable.insertRow(i + 1).innerHTML = `<td>${suite}</td>`;
-        });
-
-        // tls extensions
-        extTable = d.getElementById("tls-extensions");
-        data.tls.extensions.forEach((ext, i) => {
-          extTable.insertRow(i + 1).innerHTML = `<td>${
-            ext.name || "0x" + ext.Type
-          }</td>`;
-        });
-
-        // tls curves
-        curveTable = d.getElementById("tls-curves");
-        groups.forEach((curve, i) => {
-          curveTable.insertRow(i + 1).innerHTML = `<td>${curve}</td>`;
-        });
+        return section(
+          "TLS",
+          `${tlsVersion(tls.tls_version_negotiated)} · ${tls.ciphers?.length || 0} cipher suites · ${exts.length} extensions`,
+          [
+            kv([
+              ["Negotiated version", tlsVersion(tls.tls_version_negotiated)],
+              ["Record version", tlsVersion(tls.tls_version_record)],
+              ["Supported versions", ext("supported_versions")?.versions?.filter(notGrease)],
+              ["ALPN", ext("application_layer_protocol_negotiation")?.protocols],
+              ["Server name", ext("server_name")?.server_name],
+              ["JA4_r", tls.ja4_r],
+              ["Client random", tls.client_random],
+              ["Session ID", tls.session_id],
+            ]),
+            grid(
+              block("Cipher suites", list(tls.ciphers || [])),
+              block("Extensions (click for details)", extensions)
+            ),
+            grid(
+              groups.length && block("Supported groups", list(groups)),
+              sigAlgs.length && block("Signature algorithms", list(sigAlgs))
+            ),
+          ]
+        );
       };
 
-      const toggleTheme = () => {
-        const html = document.querySelector("html");
-        const theme = html.getAttribute("data-theme");
-        if (theme === "dark") {
-          html.setAttribute("data-theme", "light");
-        } else {
-          html.setAttribute("data-theme", "dark");
-        }
+      const framesTable = (frames) => {
+        const wrap = el("div", "overflow-x-auto");
+        const table = el("table", "w-full text-left text-sm");
+        const head = el("tr", "border-b border-zinc-200 text-zinc-500 dark:border-zinc-800 dark:text-zinc-400");
+        ["#", "Type", "Stream", "Length", "Details"].forEach((h) => head.append(el("th", "py-2 pr-4 font-medium", h)));
+        const thead = el("thead");
+        thead.append(head);
+        const tbody = el("tbody", "align-top font-mono");
+        frames.forEach((f, i) => {
+          const details = [
+            ...(f.settings || []),
+            f.increment ? `increment = ${f.increment}` : null,
+            f.priority
+              ? `priority: weight=${f.priority.weight} depends_on=${f.priority.depends_on} exclusive=${f.priority.exclusive}`
+              : null,
+            f.headers ? `${f.headers.length} headers` : null,
+            ...(f.flags || []),
+          ].filter(Boolean);
+          const tr = el("tr", "border-b border-zinc-100 last:border-0 dark:border-zinc-800/60");
+          [i + 1, f.frame_type, f.stream_id ?? 0, f.length ?? 0].forEach((v) =>
+            tr.append(el("td", "whitespace-nowrap py-2 pr-4", String(v)))
+          );
+          const td = el("td", "py-2");
+          details.forEach((d) => td.append(el("div", "break-all", d)));
+          tr.append(td);
+          tbody.append(tr);
+        });
+        table.append(thead, tbody);
+        wrap.append(table);
+        return wrap;
       };
 
-      const track = () => insert(/*DATA*/)
+      const httpSection = (data) => {
+        const headers = requestHeaders(data);
+        const frames = data.http2?.sent_frames || [];
+        const h3 = data.http3;
+        const meta = [
+          httpName(data.http_version),
+          frames.length ? `${frames.length} frames` : null,
+          `${headers.length} headers`,
+        ];
+        return section("HTTP", meta.filter(Boolean).join(" · "), [
+          kv([
+            ["Version", httpName(data.http_version)],
+            ["Method", data.method],
+            ["User agent", data.user_agent],
+            ["Akamai fingerprint", akamai(data)?.akamai_fingerprint],
+          ]),
+          headers.length && block("Headers (wire order)", list(headers), copyButton(headers.join("\n"))),
+          frames.length && block("HTTP/2 frames", framesTable(frames)),
+          h3 &&
+            block(
+              "HTTP/3",
+              kv([
+                ["Settings", (h3.settings || []).map((s) => `${s.name || s.id} = ${s.value}`)],
+                ["QUIC version", h3.version],
+                ["0-RTT", yesNo(h3.used_0rtt)],
+                ["Datagrams", yesNo(h3.supports_datagrams)],
+              ])
+            ),
+        ]);
+      };
+
+      const tcpSection = (data) => {
+        const tcp = data.tcpip || {};
+        const syn = tcp.tcp_syn;
+        const timing = data.timing;
+        const children = [];
+        if (tcp.ip?.ttl || tcp.p0f) {
+          children.push(
+            kv([
+              ["IP version", tcp.ip?.ip_version],
+              ["TTL", tcp.ip?.ttl],
+              ["p0f", tcp.p0f],
+            ])
+          );
+        }
+        if (syn) {
+          children.push(
+            block(
+              "TCP SYN",
+              kv([
+                ["TTL", syn.ttl],
+                ["Window", syn.window],
+                ["MSS", syn.mss],
+                ["Window scale", syn.window_scale],
+                ["Options", syn.option_order],
+                ["Don't fragment", yesNo(syn.df)],
+                ["ECN", yesNo(syn.ecn)],
+                ["SACK permitted", yesNo(syn.sack_permitted)],
+                ["Timestamps", yesNo(syn.timestamps)],
+                ["Packet length", syn.packet_len],
+              ])
+            )
+          );
+        }
+        if (timing) {
+          children.push(
+            block(
+              "Round trip times",
+              kv([
+                ["TCP handshake", ms(timing.tcp_handshake_rtt_ms)],
+                ["TCP minimum", ms(timing.tcp_min_rtt_ms)],
+                ["TLS reply", ms(timing.tls_rtt_ms)],
+                ["Proxy suspected", yesNo(timing.proxy_suspected)],
+              ])
+            )
+          );
+        }
+        if (!children.length) children.push(note("No TCP/IP data was captured for this request."));
+        const meta = [
+          tcp.ip?.ttl ? `TTL ${tcp.ip.ttl}` : null,
+          tcp.p0f ? "p0f" : null,
+          timing?.tls_rtt_ms !== undefined ? `TLS RTT ${timing.tls_rtt_ms} ms` : null,
+        ].filter(Boolean);
+        return section("TCP/IP", meta.join(" · ") || "Not captured", children);
+      };
+
+      const rawSection = (data) => {
+        const raw = JSON.stringify(data, null, 2);
+        const pre = el(
+          "pre",
+          "max-h-[32rem] overflow-auto rounded-lg bg-zinc-50 p-3 font-mono text-xs dark:bg-zinc-950",
+          raw
+        );
+        return section("Raw JSON", "Same as /api/all", [block("Response", pre, copyButton(raw))]);
+      };
+
+      const render = (data) => {
+        const tls = data.tls;
+        const ttl = data.tcpip?.ip?.ttl;
+        const proxy = data.timing?.proxy_suspected;
+
+        const chips = document.getElementById("chips");
+        [httpName(data.http_version), tls && tlsVersion(tls.tls_version_negotiated), ttl && `TTL ${ttl}`]
+          .filter(Boolean)
+          .forEach((c) => chips.append(chip(c)));
+        if (proxy !== undefined) {
+          chips.append(
+            proxy
+              ? chip("Proxy suspected", "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200")
+              : chip("No proxy detected")
+          );
+        }
+
+        const h = akamai(data);
+        const label = data.http_version === "h3" ? "Akamai HTTP/3" : data.http_version === "h2" ? "Akamai HTTP/2" : "Akamai (HTTP/2+ only)";
+        document.getElementById("fingerprints").append(
+          fingerprintCard("JA3", tls?.ja3_hash, tls?.ja3),
+          fingerprintCard("JA4", tls?.ja4, tls?.ja4_r),
+          fingerprintCard(label, h?.akamai_fingerprint_hash, h?.akamai_fingerprint),
+          fingerprintCard("p0f", null, data.tcpip?.p0f),
+          fingerprintCard("PeetPrint", tls?.peetprint_hash, tls?.peetprint, true)
+        );
+
+        document
+          .getElementById("details")
+          .append(tlsSection(tls), httpSection(data), tcpSection(data), rawSection(data));
+
+        document.querySelectorAll("[data-copy]").forEach((s) => s.replaceWith(copyButton(s.dataset.copy)));
+      };
+
+      document.addEventListener("DOMContentLoaded", () => render(/*DATA*/));
     </script>
   </head>
 
-  <body class="m-5 dark:bg-gray-800 dark:text-gray-50" onload="track()">
-    <h1 class="text-4xl mb-3 font-black">TrackMe - fingerprinting API</h1>
-
-    <h2 class="text-2xl pt-5">Your fingerprints</h2>
-    <hr class="pb-5" />
-
-    <div class="grid grid-cols-1 lg:grid-cols-2">
-      <a
-        class="bg-gray-100 dark:bg-gray-900 rounded-md shadow p-3 m-3 hover:bg-gray-50 dark:hover:bg-black min-w-fit max-w-full grow"
-      >
-        <h2 class="font-bold">JA3</h2>
-        <p class="text-2xl break-all" id="ja3-hash">Loading...</p>
-        <p class="text-sm break-all" id="ja3">Loading...</p>
-      </a>
-      <div
-        class="bg-gray-100 dark:bg-gray-900 rounded-md shadow p-3 m-3 hover:bg-gray-50 dark:hover:bg-black min-w-0 max-w-full"
-      >
-        <h2 class="font-bold">p0f</h2>
-        <p class="text-2xl break-all" id="p0f">Loading...</p>
-      </div>
-      <div
-        class="bg-gray-100 dark:bg-gray-900 rounded-md shadow p-3 m-3 hover:bg-gray-50 dark:hover:bg-black min-w-fit max-w-full grow"
-      >
-        <h2 class="font-bold">JA4</h2>
-        <p class="text-2xl break-all" id="ja4">Loading...</p>
-      </div>
-      <a
-        class="bg-gray-100 dark:bg-gray-900 rounded-md shadow p-3 m-3 hover:bg-gray-50 dark:hover:bg-black min-w-fit max-w-full grow"
-      >
-        <h2 class="font-bold" id="akamai-label">Akamai HTTP fingerprint</h2>
-        <p class="text-2xl break-all" id="akamai-hash">Loading...</p>
-        <p class="text-sm break-all" id="akamai">Loading...</p>
-      </a>
-      <a
-        class="bg-gray-100 dark:bg-gray-900 rounded-md shadow p-3 m-3 hover:bg-gray-50 dark:hover:bg-black min-w-fit max-w-full grow lg:col-span-2"
-      >
-        <h2 class="font-bold">PeetPrint</h2>
-        <p class="text-2xl break-all" id="peetprint-hash">Loading...</p>
-        <p class="text-sm break-all" id="peetprint">Loading...</p>
-      </a>
-    </div>
-
-    <h2 class="text-2xl pt-5">Request details</h2>
-    <hr class="pb-5" />
-
-    <div class="flex flex-wrap">
-      <div
-        class="bg-blue-100 dark:bg-blue-900 dark:hover:bg-blue-800 rounded-md shadow p-3 m-3 hover:bg-blue-50 min-w-fit grow"
-        onclick="CopyToClipboard('tls-version')"
-      >
-        <h2 class="font-bold">Used TLS</h2>
-        <p class="text-2xl" id="tls-version">Loading...</p>
-      </div>
-      <div
-        class="bg-red-100 dark:bg-red-900 dark:hover:bg-red-800 rounded-md shadow p-3 m-3 hover:bg-red-50 min-w-fit grow"
-      >
-        <h2 class="font-bold">Used HTTP</h2>
-        <p class="text-2xl" id="http-version">Loading...</p>
-      </div>
-      <div
-        class="bg-green-100 dark:bg-green-900 dark:hover:bg-green-800 rounded-md shadow p-3 m-3 hover:bg-green-50 min-w-fit grow"
-      >
-        <h2 class="font-bold" id="h2-frames-label">Total http/2 frames</h2>
-        <p class="text-2xl" id="h2-frames">Loading...</p>
-      </div>
-      <div
-        class="bg-sky-100 dark:bg-sky-900 dark:hover:bg-sky-800 rounded-md shadow p-3 m-3 hover:bg-sky-50 min-w-fit grow"
-      >
-        <h2 class="font-bold">Supported HTTP</h2>
-        <p class="text-2xl" id="http-versions">Loading...</p>
-      </div>
-      <div
-        class="bg-violet-100 dark:bg-violet-900 dark:hover:bg-violet-800 rounded-md shadow p-3 m-3 hover:bg-violet-50 min-w-fit grow"
-      >
-        <h2 class="font-bold">Supported TLS</h2>
-        <p class="text-2xl" id="tls-versions">Loading...</p>
-      </div>
-        <div
-        class="bg-yellow-100 dark:bg-yellow-900 dark:hover:bg-yellow-800 rounded-md shadow p-3 m-3 hover:bg-violet-50 min-w-fit grow"
-      >
-        <h2 class="font-bold">IP TTL</h2>
-        <p class="text-2xl" id="ttl">Loading...</p>
-      </div>
-    </div>
-
-    <div class="flex flex-wrap">
-      <div
-        class="bg-gray-100 dark:bg-gray-900 rounded-md shadow p-3 m-3 hover:bg-gray-50 dark:hover:bg-black min-w-fit grow"
-      >
-        <table class="table-auto" id="cipher-suites">
-          <thead>
-            <th>TLS cipher suites</th>
-          </thead>
-        </table>
-      </div>
-      <div
-        class="bg-gray-100 dark:bg-gray-900 rounded-md shadow p-3 m-3 hover:bg-gray-50 dark:hover:bg-black min-w-fit grow"
-      >
-        <table class="table-auto" id="tls-extensions">
-          <thead>
-            <th>TLS extensions</th>
-          </thead>
-        </table>
-      </div>
-      <div
-        class="bg-gray-100 dark:bg-gray-900 rounded-md shadow p-3 m-3 hover:bg-gray-50 dark:hover:bg-black min-w-fit"
-      >
-        <table class="table-auto" id="tls-curves">
-          <thead>
-            <th>TLS curves</th>
-          </thead>
-        </table>
-      </div>
-    </div>
-
-    <h2 class="text-2xl pt-5">Other useful sites</h2>
-    <hr class="pb-5" />
-
-    <ul>
-      <li>
-        <a href="https://github.com/wwhtrbbtt/TrackMe">Source code</a>
-      </li>
-      <li>
-        <a href="https://en-academic.com/dic.nsf/enwiki/868408"
-          >TCP/IP stack fingerprinting</a
-        >
-      </li>
-      <li>
-        <a href="https://en.wikipedia.org/wiki/TCP/IP_stack_fingerprinting"
-          >TCP fingerprinting wikipedia (german version is better)</a
-        >
-      </li>
-      <li>
-        <a
-          href="https://engineering.salesforce.com/tls-fingerprinting-with-ja3-and-ja3s-247362855967/"
-          >JA3 explanation - Salesforce</a
-        >
-      </li>
-            <li>
-        <a
-          href="https://www.foxio.io/"
-          >JA4 explanation - FoxIO</a
-        >
-      </li>
-      <li>
-        <a href="https://github.com/bogdanfinn/tls-client/"
-          >HTTP client to bypass fingerprinting</a
-        >
-      </li>
-      <li>
-        <a href="https://http2-explained.haxx.se/en/part1"
-          >HTTP2 Explained - haxx.se</a
-        >
-      </li>
-      <li>
-        <a href="https://kronoz.dev/articles/tls"
-          >A very simple article about TLS</a
-        >
-      </li>
-      <li>
-        <a
-          href="https://lwthiker.com/networks/2022/06/17/http2-fingerprinting.html"
-          >HTTP2 Fingerprinting - lwthiker</a
-        >
-      </li>
-      <li>
-        <a
-          href="https://lwthiker.com/networks/2022/06/17/tls-fingerprinting.html"
-          >TLS fingerprinting - lwthiker</a
-        >
-      </li>
-      <li>
-        <a href="https://privacycheck.sec.lrz.de/passive/fp_h2/fp_http2.html"
-          >Fingerprinting HTTP2 - privacycheck.sec.lrz.de</a
-        >
-      </li>
-      <li>
-        <a href="https://tls13.xargs.org/">TLS 1.3, every byte explained</a>
-      </li>
-      <li>
-        <a
-          href="https://www.blackhat.com/docs/eu-17/materials/eu-17-Shuster-Passive-Fingerprinting-Of-HTTP2-Clients-wp.pdf"
-          >Akamai - HTTP2 fingerprinting</a
-        >
-      </li>
-      <li>
-        <a
-          href="https://www.fastly.com/blog/the-state-of-tls-fingerprinting-whats-working-what-isnt-and-whats-next"
-          >State of TLS fingerprinting - fastly</a
-        >
-      </li>
-    </ul>
-
-    <h2 class="text-2xl pt-5">API endpoints</h2>
-    <hr class="pb-5" />
-    <div class="flex flex-wrap">
-      <div
-        class="bg-blue-100 dark:bg-blue-900 dark:hover:bg-blue-800 rounded-md shadow p-3 m-3 hover:bg-blue-50 min-w-fit grow"
-      >
-        <h2 class="font-bold">All of the information</h2>
-        <a href="/api/all" class="text-xl break-all">/api/all</a>
-      </div>
-      <div
-        class="bg-yellow-100 dark:bg-sky-900 dark:hover:bg-sky-800 rounded-md shadow p-3 m-3 hover:bg-yellow-50 min-w-fit grow"
-      >
-        <h2 class="font-bold">Only fingerprints</h2>
-        <a href="/api/clean" class="text-xl break-all">/api/clean</a>
-      </div>
-
-      <div
-        class="bg-yellow-100 dark:bg-sky-900 dark:hover:bg-sky-800 rounded-md shadow p-3 m-3 hover:bg-yellow-50 min-w-fit grow"
-      >
-        <h2 class="font-bold">Only TLS data</h2>
-        <a href="/api/tls" class="text-xl break-all">/api/tls</a>
-      </div>
-    </div>
-
-    <h2 class="text-2xl pt-5">Donate</h2>
-    <hr class="pb-5" />
-    <p>
-      This API is free for you, but cost's me money and time to operate. If you
-      find it useful, please consider donating via crypto.
-    </p>
-    <div class="flex flex-wrap">
-      <div
-        class="bg-blue-100 dark:bg-yellow-900 dark:hover:bg-yellow-800 rounded-md shadow p-3 m-3 hover:bg-yellow-50 min-w-fit grow"
-      >
-        <h2 class="font-bold">Buy me a coffee</h2>
-        <p class="text-xl break-all" id="buymeacoffee">
-          <a href="https://www.buymeacoffee.com/peeet"> @peeet </a>
+  <body class="bg-zinc-50 text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100">
+    <main class="mx-auto max-w-5xl space-y-12 px-4 py-10 sm:px-6">
+      <header class="space-y-4">
+        <div class="flex flex-wrap items-baseline justify-between gap-4">
+          <h1 class="text-3xl font-bold tracking-tight">TrackMe</h1>
+          <nav class="flex gap-5 text-sm">
+            <a class="link" href="#api">API</a>
+            <a class="link" href="#learn">Learn</a>
+            <a class="link" href="#donate">Donate</a>
+            <a class="link" href="https://github.com/pagpeter/TrackMe">GitHub</a>
+          </nav>
+        </div>
+        <p class="max-w-2xl text-zinc-600 dark:text-zinc-400">
+          Everything your TLS, HTTP and TCP stack gave away while loading this
+          page, collected server-side.
         </p>
-      </div>
-      <div
-        class="bg-blue-100 dark:bg-blue-900 dark:hover:bg-blue-800 rounded-md shadow p-3 m-3 hover:bg-blue-50 min-w-fit grow"
-      >
-        <h2 class="font-bold">Bitcoin (BTC)</h2>
-        <p class="text-xl break-all" id="btc">
-          bc1qc2av8uc7fdzr9696uqcqtdf2hl25rgmnvm9ys4
-        </p>
-      </div>
-      <div
-        class="bg-red-100 dark:bg-red-900 dark:hover:bg-red-800 rounded-md shadow p-3 m-3 hover:bg-red-50 min-w-fit grow"
-        data-clipboard-target="#sol"
-      >
-        <h2 class="font-bold">Solana (SOL)</h2>
-        <p class="text-xl break-all" id="sol">
-          DCCuNLirA9hXPHJGmCVhrkG6Kh4E2w8Bu6HHnXLbm78L
-        </p>
-      </div>
-      <div
-        class="bg-green-100 dark:bg-green-900 dark:hover:bg-green-800 rounded-md shadow p-3 m-3 hover:bg-green-50 min-w-fit grow"
-        data-clipboard-target="#eth"
-      >
-        <h2 class="font-bold">Ethereum (ETH)</h2>
-        <p class="text-xl break-all" id="eth">
-          0x3dEe894fd880816b1205dE915A00a42c85C44502
-        </p>
-      </div>
+        <div id="chips" class="flex flex-wrap gap-2"></div>
+      </header>
 
-      <div
-        class="copy bg-violet-100 dark:bg-violet-900 dark:hover:bg-violet-800 rounded-md shadow p-3 m-3 hover:bg-violet-50 min-w-fit grow"
-        data-clipboard-target="#xmr"
-      >
-        <h2 class="font-bold">Monero (XMR)</h2>
-        <p class="text-xl break-all" id="xmr">
-          45jQVd3NnUxPVqDxqdYzA9hbfUDfygLhTiSY1c9mjiYEKL2YcLk4G9E48mRpA2Nd3m4hLxqwy8Y6TBJaAjAiyFazK5SpV1g
-        </p>
-      </div>
-    </div>
+      <section>
+        <h2 class="section-title">Your fingerprints</h2>
+        <div id="fingerprints" class="grid grid-cols-1 gap-3 sm:grid-cols-2"></div>
+      </section>
 
-    <h2 class="text-2xl pt-5">Contact</h2>
-    <hr class="pb-5" />
-    <p>Please don't contact me for general programming help.</p>
-    <div class="flex flex-wrap">
-      <div
-        class="bg-blue-100 dark:bg-blue-900 dark:hover:bg-blue-800 rounded-md shadow p-3 m-3 hover:bg-blue-50 min-w-fit grow"
-      >
-        <h2 class="font-bold">Discord</h2>
-        <p class="text-xl break-all">@.peeet.</p>
-      </div>
-      <div
-        class="bg-yellow-100 dark:bg-sky-900 dark:hover:bg-sky-800 rounded-md shadow p-3 m-3 hover:bg-yellow-50 min-w-fit grow"
-      >
-        <h2 class="font-bold">E-Mail</h2>
-        <p class="text-xl break-all">tls@peet.ws</p>
-      </div>
-      <div
-        class="bg-red-100 dark:bg-sky-900 dark:hover:bg-sky-800 rounded-md shadow p-3 m-3 hover:bg-yellow-50 min-w-fit grow"
-      >
-        <h2 class="font-bold">Portfolio</h2>
-        <a href="https://peet.ws" class="text-xl break-all">peet.ws</p>
-      </div>
-    </div>
+      <section>
+        <h2 class="section-title">Request details</h2>
+        <div id="details" class="space-y-3"></div>
+      </section>
+
+      <section id="api">
+        <h2 class="section-title">API</h2>
+        <div class="card divide-y divide-zinc-200 dark:divide-zinc-800">
+          <a href="/api/all" class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
+            <code class="font-mono text-indigo-600 dark:text-indigo-400">/api/all</code>
+            <span class="text-sm text-zinc-500 dark:text-zinc-400">Everything on this page, as JSON</span>
+          </a>
+          <a href="/api/clean" class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
+            <code class="font-mono text-indigo-600 dark:text-indigo-400">/api/clean</code>
+            <span class="text-sm text-zinc-500 dark:text-zinc-400">Only the fingerprints</span>
+          </a>
+          <a href="/api/tls" class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
+            <code class="font-mono text-indigo-600 dark:text-indigo-400">/api/tls</code>
+            <span class="text-sm text-zinc-500 dark:text-zinc-400">Only the TLS data</span>
+          </a>
+          <a href="/api/raw" class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
+            <code class="font-mono text-indigo-600 dark:text-indigo-400">/api/raw</code>
+            <span class="text-sm text-zinc-500 dark:text-zinc-400">The raw ClientHello, as hex and base64</span>
+          </a>
+        </div>
+      </section>
+
+      <section id="learn">
+        <h2 class="section-title">Learn more</h2>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div class="card p-4">
+            <h3 class="label mb-3">TLS</h3>
+            <ul class="space-y-2 text-sm">
+              <li>
+                <a class="group flex items-baseline justify-between gap-3" href="https://tls13.xargs.org/">
+                  <span class="group-hover:text-indigo-600 group-hover:underline dark:group-hover:text-indigo-400">TLS 1.3, every byte explained</span>
+                  <span class="hidden shrink-0 text-xs text-zinc-400 sm:inline">tls13.xargs.org</span>
+                </a>
+              </li>
+              <li>
+                <a class="group flex items-baseline justify-between gap-3" href="https://kronoz.dev/articles/tls">
+                  <span class="group-hover:text-indigo-600 group-hover:underline dark:group-hover:text-indigo-400">A very simple article about TLS</span>
+                  <span class="hidden shrink-0 text-xs text-zinc-400 sm:inline">kronoz.dev</span>
+                </a>
+              </li>
+              <li>
+                <a class="group flex items-baseline justify-between gap-3" href="https://engineering.salesforce.com/tls-fingerprinting-with-ja3-and-ja3s-247362855967/">
+                  <span class="group-hover:text-indigo-600 group-hover:underline dark:group-hover:text-indigo-400">JA3 explained</span>
+                  <span class="hidden shrink-0 text-xs text-zinc-400 sm:inline">Salesforce</span>
+                </a>
+              </li>
+              <li>
+                <a class="group flex items-baseline justify-between gap-3" href="https://www.foxio.io/">
+                  <span class="group-hover:text-indigo-600 group-hover:underline dark:group-hover:text-indigo-400">JA4 explained</span>
+                  <span class="hidden shrink-0 text-xs text-zinc-400 sm:inline">FoxIO</span>
+                </a>
+              </li>
+              <li>
+                <a class="group flex items-baseline justify-between gap-3" href="https://lwthiker.com/networks/2022/06/17/tls-fingerprinting.html">
+                  <span class="group-hover:text-indigo-600 group-hover:underline dark:group-hover:text-indigo-400">TLS fingerprinting</span>
+                  <span class="hidden shrink-0 text-xs text-zinc-400 sm:inline">lwthiker</span>
+                </a>
+              </li>
+              <li>
+                <a class="group flex items-baseline justify-between gap-3" href="https://www.fastly.com/blog/the-state-of-tls-fingerprinting-whats-working-what-isnt-and-whats-next">
+                  <span class="group-hover:text-indigo-600 group-hover:underline dark:group-hover:text-indigo-400">The state of TLS fingerprinting</span>
+                  <span class="hidden shrink-0 text-xs text-zinc-400 sm:inline">Fastly</span>
+                </a>
+              </li>
+            </ul>
+          </div>
+
+          <div class="card p-4">
+            <h3 class="label mb-3">HTTP/2</h3>
+            <ul class="space-y-2 text-sm">
+              <li>
+                <a class="group flex items-baseline justify-between gap-3" href="https://http2-explained.haxx.se/en/part1">
+                  <span class="group-hover:text-indigo-600 group-hover:underline dark:group-hover:text-indigo-400">HTTP/2 explained</span>
+                  <span class="hidden shrink-0 text-xs text-zinc-400 sm:inline">haxx.se</span>
+                </a>
+              </li>
+              <li>
+                <a class="group flex items-baseline justify-between gap-3" href="https://www.blackhat.com/docs/eu-17/materials/eu-17-Shuster-Passive-Fingerprinting-Of-HTTP2-Clients-wp.pdf">
+                  <span class="group-hover:text-indigo-600 group-hover:underline dark:group-hover:text-indigo-400">Passive fingerprinting of HTTP/2 clients (PDF)</span>
+                  <span class="hidden shrink-0 text-xs text-zinc-400 sm:inline">Akamai</span>
+                </a>
+              </li>
+              <li>
+                <a class="group flex items-baseline justify-between gap-3" href="https://lwthiker.com/networks/2022/06/17/http2-fingerprinting.html">
+                  <span class="group-hover:text-indigo-600 group-hover:underline dark:group-hover:text-indigo-400">HTTP/2 fingerprinting</span>
+                  <span class="hidden shrink-0 text-xs text-zinc-400 sm:inline">lwthiker</span>
+                </a>
+              </li>
+              <li>
+                <a class="group flex items-baseline justify-between gap-3" href="https://privacycheck.sec.lrz.de/passive/fp_h2/fp_http2.html">
+                  <span class="group-hover:text-indigo-600 group-hover:underline dark:group-hover:text-indigo-400">Fingerprinting HTTP/2</span>
+                  <span class="hidden shrink-0 text-xs text-zinc-400 sm:inline">privacycheck.sec.lrz.de</span>
+                </a>
+              </li>
+            </ul>
+          </div>
+
+          <div class="card p-4">
+            <h3 class="label mb-3">TCP/IP</h3>
+            <ul class="space-y-2 text-sm">
+              <li>
+                <a class="group flex items-baseline justify-between gap-3" href="https://en-academic.com/dic.nsf/enwiki/868408">
+                  <span class="group-hover:text-indigo-600 group-hover:underline dark:group-hover:text-indigo-400">TCP/IP stack fingerprinting</span>
+                  <span class="hidden shrink-0 text-xs text-zinc-400 sm:inline">en-academic.com</span>
+                </a>
+              </li>
+              <li>
+                <a class="group flex items-baseline justify-between gap-3" href="https://en.wikipedia.org/wiki/TCP/IP_stack_fingerprinting">
+                  <span class="group-hover:text-indigo-600 group-hover:underline dark:group-hover:text-indigo-400">TCP fingerprinting (the German version is better)</span>
+                  <span class="hidden shrink-0 text-xs text-zinc-400 sm:inline">Wikipedia</span>
+                </a>
+              </li>
+            </ul>
+          </div>
+
+          <div class="card p-4">
+            <h3 class="label mb-3">Tools</h3>
+            <ul class="space-y-2 text-sm">
+              <li>
+                <a class="group flex items-baseline justify-between gap-3" href="https://github.com/pagpeter/TrackMe">
+                  <span class="group-hover:text-indigo-600 group-hover:underline dark:group-hover:text-indigo-400">TrackMe source code</span>
+                  <span class="hidden shrink-0 text-xs text-zinc-400 sm:inline">GitHub</span>
+                </a>
+              </li>
+              <li>
+                <a class="group flex items-baseline justify-between gap-3" href="https://github.com/bogdanfinn/tls-client/">
+                  <span class="group-hover:text-indigo-600 group-hover:underline dark:group-hover:text-indigo-400">tls-client, an HTTP client to bypass fingerprinting</span>
+                  <span class="hidden shrink-0 text-xs text-zinc-400 sm:inline">GitHub</span>
+                </a>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="donate" class="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <div class="card space-y-4 p-4">
+          <div>
+            <h2 class="label mb-2">Donate</h2>
+            <p class="text-sm text-zinc-600 dark:text-zinc-400">
+              This API is free for you, but costs me money and time to operate.
+              If you find it useful, please consider donating.
+            </p>
+          </div>
+          <a
+            href="https://www.buymeacoffee.com/peeet"
+            class="inline-block rounded-lg bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
+            >Buy me a coffee</a
+          >
+          <div class="space-y-1 text-sm">
+            <div class="flex items-center gap-3">
+              <span class="w-10 shrink-0 text-xs font-semibold text-zinc-500">BTC</span>
+              <code class="min-w-0 flex-1 truncate font-mono" title="bc1qc2av8uc7fdzr9696uqcqtdf2hl25rgmnvm9ys4">bc1qc2av8uc7fdzr9696uqcqtdf2hl25rgmnvm9ys4</code>
+              <span data-copy="bc1qc2av8uc7fdzr9696uqcqtdf2hl25rgmnvm9ys4"></span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span class="w-10 shrink-0 text-xs font-semibold text-zinc-500">SOL</span>
+              <code class="min-w-0 flex-1 truncate font-mono" title="DCCuNLirA9hXPHJGmCVhrkG6Kh4E2w8Bu6HHnXLbm78L">DCCuNLirA9hXPHJGmCVhrkG6Kh4E2w8Bu6HHnXLbm78L</code>
+              <span data-copy="DCCuNLirA9hXPHJGmCVhrkG6Kh4E2w8Bu6HHnXLbm78L"></span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span class="w-10 shrink-0 text-xs font-semibold text-zinc-500">ETH</span>
+              <code class="min-w-0 flex-1 truncate font-mono" title="0x3dEe894fd880816b1205dE915A00a42c85C44502">0x3dEe894fd880816b1205dE915A00a42c85C44502</code>
+              <span data-copy="0x3dEe894fd880816b1205dE915A00a42c85C44502"></span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span class="w-10 shrink-0 text-xs font-semibold text-zinc-500">XMR</span>
+              <code class="min-w-0 flex-1 truncate font-mono" title="45jQVd3NnUxPVqDxqdYzA9hbfUDfygLhTiSY1c9mjiYEKL2YcLk4G9E48mRpA2Nd3m4hLxqwy8Y6TBJaAjAiyFazK5SpV1g">45jQVd3NnUxPVqDxqdYzA9hbfUDfygLhTiSY1c9mjiYEKL2YcLk4G9E48mRpA2Nd3m4hLxqwy8Y6TBJaAjAiyFazK5SpV1g</code>
+              <span data-copy="45jQVd3NnUxPVqDxqdYzA9hbfUDfygLhTiSY1c9mjiYEKL2YcLk4G9E48mRpA2Nd3m4hLxqwy8Y6TBJaAjAiyFazK5SpV1g"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card space-y-4 p-4">
+          <div>
+            <h2 class="label mb-2">Contact</h2>
+            <p class="text-sm text-zinc-600 dark:text-zinc-400">
+              Please don't contact me for general programming help.
+            </p>
+          </div>
+          <dl class="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-sm">
+            <dt class="text-zinc-500">Discord</dt>
+            <dd class="font-mono">@.peeet.</dd>
+            <dt class="text-zinc-500">E-Mail</dt>
+            <dd><a class="link" href="mailto:tls@peet.ws">tls@peet.ws</a></dd>
+            <dt class="text-zinc-500">Portfolio</dt>
+            <dd><a class="link" href="https://peet.ws">peet.ws</a></dd>
+          </dl>
+        </div>
+      </section>
+    </main>
   </body>
 </html>
