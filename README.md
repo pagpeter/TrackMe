@@ -96,7 +96,23 @@ v1|8,0|1|1250|CRYPTO,PADDING,PING|shared
 unidirectional-stream-types|control-stream-frame-types|qpack-huffman
 ```
 
-Stream and frame types are numbers, and reserved GREASE types are replaced with "GREASE". The control stream only shows the frames that arrived before the request was answered. `qpack-huffman` says when the client Huffman-codes header strings: `all`, `none`, `if_shorter` or `mixed`. `http3.qpack` lists how each header field was encoded.
+Stream and frame types are numbers, and reserved GREASE types are replaced with "GREASE". The control stream only shows the frames that arrived before the request was answered. `qpack-huffman` says when the client Huffman-codes header strings: `all`, `none` or `if_shorter`. It is `mixed` if the choices fit none of these, and `undetermined` if they fit more than one, for example when Huffman coding made every string shorter. `http3.qpack` lists how each header field was encoded.
+
+### HPACK
+
+Over HTTP/2, `http2.hpack` describes how the client encoded its request headers (RFC 7541 6). Clients differ in when they use Huffman coding, which fields they add to the dynamic table, and which they mark never-indexed. For example, Chrome sends `:path` without indexing unless it is `/`, Go adds it to the table, and nghttp2 (curl, Node) marks short cookies and `authorization` never-indexed.
+
+**hpack.fingerprint**
+
+```
+huffman|one-letter-per-field
+```
+
+`huffman` is as for QPACK above. The letters are `i` indexed, `a` added to the dynamic table, `n` not indexed, `v` never indexed, and `t` for a dynamic table size update. For example, Chrome loading `/favicon.ico`:
+
+```
+if_shorter|iainaaaaaaaaaaaa
+```
 
 ## API endpoints
 

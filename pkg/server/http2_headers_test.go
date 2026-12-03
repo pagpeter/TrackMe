@@ -87,6 +87,11 @@ func TestHTTP2JoinsContinuationFrames(t *testing.T) {
 	if len(headers) != 6 || headers[5] != "cookie: "+cookie {
 		t.Errorf("headers %q", headers)
 	}
+	// The fields of the joined block, as Go's encoder wrote them. Huffman
+	// coding makes every string shorter, so it can't tell its policy.
+	if h := res.Http2.HPACK; h == nil || h.Fingerprint != "undetermined|iaiaaa" || h.Fields[5].Name != "cookie" {
+		t.Errorf("HPACK %+v", h)
+	}
 }
 
 // Trailers are a second header block on the request stream. They may refer to

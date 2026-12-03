@@ -184,12 +184,12 @@ func huff(s string) []byte {
 }
 
 func TestQPACK(t *testing.T) {
-	// "{}" is longer Huffman-coded, "www.example.com" shorter.
+	// "{}" is longer Huffman-coded, "www.example.com" and "x-auth" shorter.
 	indexed := []byte{0xc0 | 17}                                // :method GET, static 17
 	authority := cat([]byte{0x50 | 0}, huff("www.example.com")) // static name 0
 	braces := cat([]byte{0x50 | 0}, raw("{}"))
-	literal := cat([]byte{0x20 | 0x10 | 0x08 | 3}, hpack.AppendHuffmanString(nil, "x-a"), huff("www.example.com"))
-	names := []string{":method", ":authority", ":authority", "x-a"}
+	literal := cat([]byte{0x20 | 0x10 | 0x08 | 5}, hpack.AppendHuffmanString(nil, "x-auth"), huff("www.example.com"))
+	names := []string{":method", ":authority", ":authority", "x-auth"}
 
 	tests := []struct {
 		name    string
@@ -210,7 +210,7 @@ func TestQPACK(t *testing.T) {
 			if d.Huffman != tt.huffman {
 				t.Errorf("huffman %q, want %q", d.Huffman, tt.huffman)
 			}
-			if len(d.Fields) != 4 || d.Fields[0].Name != ":method" || d.Fields[3].Name != "x-a" {
+			if len(d.Fields) != 4 || d.Fields[0].Name != ":method" || d.Fields[3].Name != "x-auth" {
 				t.Errorf("fields %s", asJSON(t, d.Fields))
 			}
 		})
@@ -220,7 +220,7 @@ func TestQPACK(t *testing.T) {
 	want := `[{"name":":method","representation":"indexed","index":17},` +
 		`{"name":":authority","representation":"name_reference","index":0,"huffman_value":true},` +
 		`{"name":":authority","representation":"name_reference","index":0},` +
-		`{"name":"x-a","representation":"literal","never_indexed":true,"huffman_name":true,"huffman_value":true}]`
+		`{"name":"x-auth","representation":"literal","never_indexed":true,"huffman_name":true,"huffman_value":true}]`
 	if got := asJSON(t, d.Fields); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

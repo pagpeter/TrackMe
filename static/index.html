@@ -326,6 +326,7 @@
         const headers = requestHeaders(data);
         const frames = data.http2?.sent_frames || [];
         const h3 = data.http3;
+        const hpack = data.http2?.hpack;
         const meta = [
           httpName(data.http_version),
           frames.length ? `${frames.length} frames` : null,
@@ -340,6 +341,16 @@
           ]),
           headers.length && block("Headers (wire order)", list(headers), copyButton(headers.join("\n"))),
           frames.length && block("HTTP/2 frames", framesTable(frames)),
+          hpack &&
+            block(
+              "HPACK",
+              kv([
+                ["Fingerprint", hpack.fingerprint],
+                ["Huffman", hpack.huffman],
+                ["Table size updates", hpack.table_size_updates?.join(", ")],
+                ["Fields", (hpack.fields || []).map((f) => `${f.name || "?"}: ${f.representation.replaceAll("_", " ")}`)],
+              ])
+            ),
           h3 &&
             block(
               "HTTP/3",
