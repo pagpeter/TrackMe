@@ -17,6 +17,7 @@ import (
 	"github.com/pagpeter/quic-go/http3"
 	"github.com/pagpeter/trackme/pkg/server"
 	"github.com/pagpeter/trackme/pkg/tcp"
+	"github.com/pagpeter/trackme/pkg/timing"
 	"github.com/pagpeter/trackme/pkg/utils"
 	utls "github.com/wwhtrbbtt/utls"
 )
@@ -168,10 +169,11 @@ func main() {
 		Certificates: []utls.Certificate{utlsCert},
 	}
 
-	listener, err := utls.Listen("tcp", srv.GetConfig().Host+":"+srv.GetConfig().TLSPort, &config)
+	tcpListener, err := net.Listen("tcp", srv.GetConfig().Host+":"+srv.GetConfig().TLSPort)
 	if err != nil {
 		log.Fatal("Error starting tcp listener", err)
 	}
+	listener := utls.NewListener(timing.NewListener(tcpListener), &config)
 
 	tlsPort, err := strconv.Atoi(srv.GetConfig().TLSPort)
 	if err != nil {
