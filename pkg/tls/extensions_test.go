@@ -81,3 +81,19 @@ func TestParseNewerExtensionsRejectsMalformed(t *testing.T) {
 		t.Fatalf("malformed extension did not fall back to raw data: %s", got)
 	}
 }
+
+func TestQUICParamNamesWinOverGrease(t *testing.T) {
+	if got := quicParamName(27 + 31*1000); got != "GREASE" {
+		t.Errorf("31N+27 is %q, want GREASE", got)
+	}
+	// min_ack_delay fits the GREASE pattern but is a real parameter: 1000µs.
+	v, ok := parseNewerExtension("0039", "c0000000ff02de1a"+"02"+"43e8")
+	if !ok {
+		t.Fatal("not parsed")
+	}
+	b, _ := json.Marshal(v)
+	want := `{"name":"quic_transport_parameters (57)","parameters":[{"id":4278378010,"name":"min_ack_delay","value":"1000"}]}`
+	if string(b) != want {
+		t.Errorf("got  %s\nwant %s", b, want)
+	}
+}
