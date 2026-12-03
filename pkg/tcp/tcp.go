@@ -93,6 +93,9 @@ func SniffTCP(device string, tlsPort int, srv *server.Server) {
 				continue
 			}
 			srv.StoreTCPAck(src, func() types.TCPIPDetails { return parseTCPAck(packet, ip, tcp) })
+			if n := payloadLength(packet, tcp); n > 0 {
+				srv.StoreTCPSegment(src, tcp.Seq, n, tcp.PSH, packet.Metadata().Timestamp)
+			}
 		}
 	}
 }
