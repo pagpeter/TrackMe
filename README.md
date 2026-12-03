@@ -100,9 +100,7 @@ Stream and frame types are numbers, and reserved GREASE types are replaced with 
 
 ### HPACK
 
-Over HTTP/2, `http2.hpack` describes how the client encoded its request headers (RFC 7541 6). Clients differ in when they use Huffman coding, which fields they add to the dynamic table, and which they mark never-indexed. For example, Chrome sends `:path` without indexing unless it is `/`, Go adds it to the table, and nghttp2 (curl, Node) marks short cookies and `authorization` never-indexed.
-
-**hpack.fingerprint**
+Over HTTP/2, `http2.hpack_fingerprint` describes how the client encoded its request headers (RFC 7541 6). Clients differ in when they use Huffman coding, which fields they add to the dynamic table, and which they mark never-indexed. For example, Chrome sends `:path` without indexing unless it is `/`, Go adds it to the table, and nghttp2 (curl, Node) marks short cookies and `authorization` never-indexed.
 
 ```
 huffman|one-letter-per-field

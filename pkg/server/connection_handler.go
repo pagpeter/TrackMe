@@ -436,12 +436,9 @@ func (srv *Server) handleHTTP2(conn net.Conn, tlsFingerprint *types.TLSDetails, 
 	var path string
 	var method string
 	var userAgent string
-	var names []string
 	key, isKeySet := srv.GetAdmin()
 
 	for _, h := range headerFrame.Headers {
-		name, _, _ := strings.Cut(h, ": ")
-		names = append(names, name)
 		if val := parseHeaderValue(h, ":method"); val != "" {
 			method = val
 		}
@@ -466,7 +463,7 @@ func (srv *Server) handleHTTP2(conn net.Conn, tlsFingerprint *types.TLSDetails, 
 			SendFrames:            frames,
 			AkamaiFingerprint:     trackmehttp.GetAkamaiFingerprint(frames),
 			AkamaiFingerprintHash: utils.GetMD5Hash(trackmehttp.GetAkamaiFingerprint(frames)),
-			HPACK:                 trackmehttp.HPACK(headerFrame.HeaderBlock, names),
+			HPACKFingerprint:      trackmehttp.HPACKFingerprint(headerFrame.HeaderBlock),
 		},
 		TLS:    tlsFingerprint,
 		Timing: timingDetails,

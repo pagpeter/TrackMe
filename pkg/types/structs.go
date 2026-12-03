@@ -36,35 +36,8 @@ type Http2Details struct {
 	AkamaiFingerprint     string        `json:"akamai_fingerprint"`
 	AkamaiFingerprintHash string        `json:"akamai_fingerprint_hash"`
 	SendFrames            []ParsedFrame `json:"sent_frames"`
-	// HPACK describes the encoding of the request's header block.
-	HPACK *HPACKDetails `json:"hpack,omitempty"`
-}
-
-type HPACKDetails struct {
-	// TableSizeUpdates are the dynamic table size updates in the block.
-	TableSizeUpdates []uint64     `json:"table_size_updates,omitempty"`
-	Fields           []HPACKField `json:"fields"`
-	// Huffman is "all", "none", "if_shorter" (whichever encoding of each
-	// string is shorter) or "mixed".
-	Huffman string `json:"huffman"`
-	// Fingerprint is the Huffman use and one letter per field: i indexed,
-	// a added to the dynamic table, n not indexed, v never indexed, and t
-	// for a table size update.
-	Fingerprint string `json:"fingerprint"`
-}
-
-// HPACKField is one header field representation, RFC 7541 6.1 and 6.2.
-type HPACKField struct {
-	Name string `json:"name,omitempty"`
-	// Representation is "indexed", "incremental_indexing",
-	// "without_indexing" or "never_indexed".
-	Representation string `json:"representation"`
-	// Index is that of the field, or of its name; it is absent when the
-	// name is a literal.
-	Index        *uint64 `json:"index,omitempty"`
-	Dynamic      bool    `json:"dynamic,omitempty"`
-	HuffmanName  bool    `json:"huffman_name,omitempty"`
-	HuffmanValue bool    `json:"huffman_value,omitempty"`
+	// HPACKFingerprint is how the request's header block was encoded.
+	HPACKFingerprint string `json:"hpack_fingerprint,omitempty"`
 }
 
 type Http3Details struct {

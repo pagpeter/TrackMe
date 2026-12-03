@@ -89,8 +89,8 @@ func TestHTTP2JoinsContinuationFrames(t *testing.T) {
 	}
 	// The fields of the joined block, as Go's encoder wrote them. Huffman
 	// coding makes every string shorter, so it can't tell its policy.
-	if h := res.Http2.HPACK; h == nil || h.Fingerprint != "undetermined|iaiaaa" || h.Fields[5].Name != "cookie" {
-		t.Errorf("HPACK %+v", h)
+	if h := res.Http2.HPACKFingerprint; h != "undetermined|iaiaaa" {
+		t.Errorf("HPACK fingerprint %q", h)
 	}
 }
 

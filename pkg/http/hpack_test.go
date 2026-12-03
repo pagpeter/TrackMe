@@ -2,7 +2,6 @@ package http
 
 import (
 	"bytes"
-	"encoding/json"
 	"testing"
 
 	"golang.org/x/net/http2/hpack"
@@ -17,7 +16,7 @@ func raw(s string) []byte { return append([]byte{byte(len(s))}, s...) }
 
 func cat(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
 
-func TestHPACK(t *testing.T) {
+func TestHPACKFingerprint(t *testing.T) {
 	block := cat(
 		[]byte{0x20},                          // table size update to 0
 		[]byte{0x82},                          // :method GET, static 2
@@ -26,37 +25,20 @@ func TestHPACK(t *testing.T) {
 		[]byte{0x10}, huff("x-auth"), huff("www.example.com"), // never indexed, literal name
 		[]byte{0xbe}, // dynamic index 62
 	)
-	names := []string{":method", ":authority", ":path", "x-auth", ":authority"}
-	d := HPACK(block, names)
-	if d == nil {
-		t.Fatal("not parsed")
+	if got := HPACKFingerprint(block); got != "if_shorter|tianvi" {
+		t.Errorf("fingerprint %q", got)
 	}
-	if d.Fingerprint != "if_shorter|tianvi" {
-		t.Errorf("fingerprint %q", d.Fingerprint)
+	if got := HPACKFingerprint([]byte{0x41, 0x05, 'a'}); got != "" {
+		t.Errorf("a truncated value gave %q", got)
 	}
-	b, _ := json.Marshal(d)
-	want := `{"table_size_updates":[0],"fields":[` +
-		`{"name":":method","representation":"indexed","index":2},` +
-		`{"name":":authority","representation":"incremental_indexing","index":1,"huffman_value":true},` +
-		`{"name":":path","representation":"without_indexing","index":4},` +
-		`{"name":"x-auth","representation":"never_indexed","huffman_name":true,"huffman_value":true},` +
-		`{"name":":authority","representation":"indexed","index":62,"dynamic":true}],` +
-		`"huffman":"if_shorter","fingerprint":"if_shorter|tianvi"}`
-	if string(b) != want {
-		t.Errorf("got  %s\nwant %s", b, want)
-	}
-
-	if d := HPACK(block, names[:2]); d.Fields[0].Name != "" {
-		t.Error("names that don't match the fields should be left out")
-	}
-	if HPACK([]byte{0x41, 0x05, 'a'}, nil) != nil {
-		t.Error("a truncated value should not parse")
+	if got := HPACKFingerprint(nil); got != "" {
+		t.Errorf("an empty block gave %q", got)
 	}
 }
 
-// Go's encoder adds every field it does not find to the dynamic table and
-// uses Huffman where it is shorter.
-func TestHPACKOfGoEncoder(t *testing.T) {
+// Go's encoder adds every field it does not find to the dynamic table, uses
+// Huffman where it is shorter, and marks sensitive fields never indexed.
+func TestHPACKFingerprintOfGoEncoder(t *testing.T) {
 	var buf bytes.Buffer
 	enc := hpack.NewEncoder(&buf)
 	for _, f := range []hpack.HeaderField{
@@ -67,12 +49,12 @@ func TestHPACKOfGoEncoder(t *testing.T) {
 	} {
 		enc.WriteField(f)
 	}
-	if d := HPACK(buf.Bytes(), nil); d == nil || d.Fingerprint != "if_shorter|iaav" {
-		t.Errorf("HPACK %+v", d)
+	if got := HPACKFingerprint(buf.Bytes()); got != "if_shorter|iaav" {
+		t.Errorf("fingerprint %q", got)
 	}
 }
 
-func FuzzHPACK(f *testing.F) {
+func FuzzHPACKFingerprint(f *testing.F) {
 	f.Add(cat([]byte{0x20, 0x82, 0x41}, huff("www.example.com")))
-	f.Fuzz(func(t *testing.T, b []byte) { HPACK(b, nil) })
+	f.Fuzz(func(t *testing.T, b []byte) { HPACKFingerprint(b) })
 }
