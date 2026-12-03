@@ -74,6 +74,30 @@ That means, a fingerprint could look something like this:
 GREASE-772-771|2-1.1|GREASE-29-23-24|1027-2052-1025-1283-2053-1281-2054-1537|1|2|GREASE-4865-4866-4867-49195-49199-49196-49200-52393-52392-49171-49172-156-157-47-53|GREASE-0-23-65281-10-11-35-16-5-13-18-51-45-43-27-17513-GREASE-21-41
 ```
 
+### QUIC and HTTP/3
+
+Over HTTP/3, `http3.quic` describes the client's first packets: the header of its first Initial packet, and each packet with its frames, size, UDP datagram, ECN marking and arrival time. Two fingerprints sum them up.
+
+**quic.fingerprint**
+
+```
+version|dcid-length,scid-length|first-packet-number|first-datagram-size|first-flight-frame-types|packet-number-spaces
+```
+
+The first flight is the Initial packets the client sent before it heard from the server. Its frame types are sorted, since some clients shuffle and split them. `packet-number-spaces` is `shared` when the client numbers all its packets with one counter and `separate` when it counts per packet number space. For example:
+
+```
+v1|8,0|1|1250|CRYPTO,PADDING,PING|shared
+```
+
+**http3.stream_fingerprint**
+
+```
+unidirectional-stream-types|control-stream-frame-types|qpack-huffman
+```
+
+Stream and frame types are numbers, and reserved GREASE types are replaced with "GREASE". The control stream only shows the frames that arrived before the request was answered. `qpack-huffman` says when the client Huffman-codes header strings: `all`, `none`, `if_shorter` or `mixed`. `http3.qpack` lists how each header field was encoded.
+
 ## API endpoints
 
 The site exposes a lot of different API endpoints.

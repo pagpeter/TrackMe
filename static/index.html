@@ -256,6 +256,70 @@
         return wrap;
       };
 
+      const quicFrame = (f) => {
+        switch (f.type) {
+          case "PADDING":
+            return `PADDING×${f.length}`;
+          case "CRYPTO":
+            return `CRYPTO ${f.offset}+${f.length}`;
+          case "STREAM":
+            return `STREAM ${f.stream_id} ${f.offset}+${f.length}${f.fin ? " fin" : ""}`;
+          case "ACK":
+          case "ACK_ECN":
+            return `${f.type} ≤${f.largest_acked}${f.ecn_counts ? ` ecn=${f.ecn_counts.join("/")}` : ""}`;
+        }
+        return f.type;
+      };
+
+      const packetsTable = (packets) => {
+        const wrap = el("div", "overflow-x-auto");
+        const table = el("table", "w-full text-left text-sm");
+        const head = el("tr", "border-b border-zinc-200 text-zinc-500 dark:border-zinc-800 dark:text-zinc-400");
+        ["ms", "Type", "PN", "Size", "Frames"].forEach((h) => head.append(el("th", "py-2 pr-4 font-medium", h)));
+        const thead = el("thead");
+        thead.append(head);
+        const tbody = el("tbody", "align-top font-mono");
+        packets.forEach((p) => {
+          const tr = el("tr", "border-b border-zinc-100 last:border-0 dark:border-zinc-800/60");
+          const size = p.size === p.datagram_size ? `${p.size}` : `${p.size}/${p.datagram_size}`;
+          [p.time_ms, p.type, p.packet_number, size].forEach((v) =>
+            tr.append(el("td", "whitespace-nowrap py-2 pr-4", String(v)))
+          );
+          tr.append(el("td", "py-2 text-xs text-zinc-600 dark:text-zinc-400", (p.frames || []).map(quicFrame).join(" · ")));
+          tbody.append(tr);
+        });
+        table.append(thead, tbody);
+        wrap.append(table);
+        return wrap;
+      };
+
+      const quicBlock = (h3) => {
+        const q = h3.quic || {};
+        const i = q.initial;
+        const body = el("div", "space-y-4");
+        body.append(
+          kv([
+            ["QUIC fingerprint", q.fingerprint],
+            ["Stream fingerprint", h3.stream_fingerprint],
+            [
+              "First Initial",
+              i &&
+                `DCID ${i.dcid_length} · SCID ${i.scid_length} · token ${i.token_length} · PN ${i.packet_number} · ${i.datagram_size} bytes · ${i.packets} packet(s)`,
+            ],
+            ["Packet numbers", q.packet_number_spaces],
+            ["RTT", q.min_rtt_ms !== undefined ? `${q.min_rtt_ms} ms min · ${q.smoothed_rtt_ms} ms smoothed` : undefined],
+            ["Uni streams", (h3.uni_streams || []).map((s) => `${s.stream_id}: ${s.type}`)],
+            [
+              "Control stream",
+              (h3.control_stream || []).map((f) => (f.priority !== undefined ? `${f.type} ${f.prioritized_element_id}: ${f.priority}` : f.type)),
+            ],
+            ["QPACK Huffman", h3.qpack?.huffman],
+          ])
+        );
+        if ((q.packets || []).length) body.append(packetsTable(q.packets));
+        return block("QUIC", body);
+      };
+
       const httpSection = (data) => {
         const headers = requestHeaders(data);
         const frames = data.http2?.sent_frames || [];
@@ -284,6 +348,7 @@
                 ["Datagrams", yesNo(h3.supports_datagrams)],
               ])
             ),
+          h3?.quic && quicBlock(h3),
         ]);
       };
 
@@ -378,6 +443,8 @@
           fingerprintCard("p0f", null, data.tcpip?.p0f),
           fingerprintCard("PeetPrint", tls?.peetprint_hash, tls?.peetprint, true)
         );
+        const quic = data.http3?.quic;
+        if (quic) document.getElementById("fingerprints").append(fingerprintCard("QUIC", quic.fingerprint_hash, quic.fingerprint));
 
         document
           .getElementById("details")

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -14,12 +15,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pagpeter/quic-go"
 	"github.com/pagpeter/quic-go/http3"
 	trackmehttp "github.com/pagpeter/trackme/pkg/http"
+	"github.com/pagpeter/trackme/pkg/quicfp"
 	"github.com/pagpeter/trackme/pkg/timing"
 	"github.com/pagpeter/trackme/pkg/tls"
 	"github.com/pagpeter/trackme/pkg/types"
 	"github.com/pagpeter/trackme/pkg/utils"
+	"github.com/quic-go/qpack"
 	utls "github.com/wwhtrbbtt/utls"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
@@ -471,23 +475,41 @@ func (srv *Server) handleHTTP2(conn net.Conn, tlsFingerprint *types.TLSDetails, 
 }
 
 // HandleHTTP3 handles HTTP/3 requests
+// http3Recordings is what the HTTP/3 server's ResponseWriter tells about the
+// client's streams.
+type http3Recordings interface {
+	ReceivedSettings() <-chan struct{}
+	UnidirectionalStreams() []http3.ReceivedUniStream
+	ControlStreamData() []byte
+}
+
+type quicConnKey struct{}
+
+// QUICConnContext is an http3.Server ConnContext that lets HandleHTTP3 reach
+// the QUIC connection.
+func QUICConnContext(ctx context.Context, c *quic.Conn) context.Context {
+	return context.WithValue(ctx, quicConnKey{}, c)
+}
+
 func (srv *Server) HandleHTTP3() http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		h3w, ok := w.(*http3.ResponseWriter)
-		if !ok {
-			http.Error(w, "Internal server error", http.StatusInternalServerError)
-			return
-		}
-
-		h3c := h3w.Connection()
-		if h3c == nil {
+		h3w, ok := w.(http3Recordings)
+		conn, _ := r.Context().Value(quicConnKey{}).(*quic.Conn)
+		if !ok || conn == nil {
 			http.Error(w, "No HTTP/3 connection", http.StatusInternalServerError)
 			return
 		}
 
-		h3state := h3c.ConnectionState()
+		// The control stream usually arrives with the request, but is read
+		// on its own goroutine.
+		select {
+		case <-h3w.ReceivedSettings():
+		case <-time.After(100 * time.Millisecond):
+		}
+		h3state := conn.ConnectionState()
+		control := h3w.ControlStreamData()
 
 		// Extract TLS fingerprint from QUIC ClientHello
 		var tlsDetails *types.TLSDetails
@@ -515,30 +537,37 @@ func (srv *Server) HandleHTTP3() http.Handler {
 			}
 		}
 
-		// Extract settings for fingerprinting
-		var settings []types.Http3SettingPair
-		if h3c.Settings() != nil {
-			for _, pair := range h3c.Settings().RawSettings {
-				settings = append(settings, types.Http3SettingPair{
-					ID:    pair.ID,
-					Name:  trackmehttp.GetHTTP3SettingName(pair.ID),
-					Value: pair.Value,
-				})
-			}
+		// Settings in the order they were sent
+		settings := quicfp.Settings(control)
+		for i := range settings {
+			settings[i].Name = trackmehttp.GetHTTP3SettingName(settings[i].ID)
 		}
 
-		// Extract headers in order (pseudo-headers first, then regular headers)
-		var headers []string
-		// Add pseudo-headers in the order they would appear
-		headers = append(headers, fmt.Sprintf(":method: %s", r.Method))
-		headers = append(headers, fmt.Sprintf(":authority: %s", r.Host))
-		headers = append(headers, ":scheme: https")
-		headers = append(headers, fmt.Sprintf(":path: %s", r.URL.RequestURI()))
-		// Add regular headers
-		for name, values := range r.Header {
-			for _, value := range values {
-				headers = append(headers, fmt.Sprintf("%s: %s", strings.ToLower(name), value))
+		// Headers in the order they were sent
+		block, _ := r.Context().Value(http3.RawHeaderBlockContextKey).([]byte)
+		var headers, names []string
+		decode := qpack.NewDecoder().Decode(block)
+		for {
+			f, err := decode()
+			if err == io.EOF {
+				break
 			}
+			if err != nil {
+				http.Error(w, "Invalid header block", http.StatusBadRequest)
+				return
+			}
+			headers = append(headers, f.Name+": "+f.Value)
+			names = append(names, f.Name)
+		}
+
+		uniStreams := quicfp.UniStreams(h3w.UnidirectionalStreams())
+		controlStream := quicfp.ControlStream(control)
+		qpackDetails := quicfp.QPACK(block, names)
+		quicDetails := quicfp.Packets(conn.ReceivedPackets())
+		if quicDetails != nil {
+			stats := conn.ConnectionStats()
+			quicDetails.MinRTTMs = float64(stats.MinRTT.Microseconds()) / 1000
+			quicDetails.SmoothedRTTMs = float64(stats.SmoothedRTT.Microseconds()) / 1000
 		}
 
 		// Generate fingerprint
@@ -555,14 +584,18 @@ func (srv *Server) HandleHTTP3() http.Handler {
 			TLS:         tlsDetails,
 			Http3: &types.Http3Details{
 				Used0RTT:                           h3state.Used0RTT,
-				SupportsDatagrams:                  h3state.SupportsDatagrams,
-				SupportsStreamResetPartialDelivery: h3state.SupportsStreamResetPartialDelivery,
+				SupportsDatagrams:                  h3state.SupportsDatagrams.Remote,
+				SupportsStreamResetPartialDelivery: h3state.SupportsStreamResetPartialDelivery.Remote,
 				Version:                            uint32(h3state.Version),
-				GSO:                                h3state.GSO,
 				Settings:                           settings,
 				AkamaiFingerprint:                  fingerprint,
 				AkamaiFingerprintHash:              fingerprintHash,
 				Headers:                            headers,
+				QUIC:                               quicDetails,
+				UniStreams:                         uniStreams,
+				ControlStream:                      controlStream,
+				QPACK:                              qpackDetails,
+				StreamFingerprint:                  quicfp.StreamFingerprint(uniStreams, controlStream, qpackDetails),
 			},
 		}
 
