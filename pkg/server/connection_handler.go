@@ -267,8 +267,14 @@ func (srv *Server) HandleTLSConnection(conn net.Conn) error {
 	hs := conn.(*utls.Conn).ClientHello
 
 	var timingDetails *types.TimingDetails
+	var records []types.TLSRecord
 	if tc, ok := conn.(*utls.Conn).NetConn().(*timing.Conn); ok {
 		timingDetails = tc.Details()
+		records = tc.Records()
+		// uTLS keeps only the part of a ClientHello in its first record.
+		if ch := tc.ClientHello(); ch != nil {
+			hs = hex.EncodeToString(ch)
+		}
 	}
 
 	parsedClientHello := tls.ParseClientHello(hs)
@@ -295,6 +301,7 @@ func (srv *Server) HandleTLSConnection(conn net.Conn) error {
 		ClientRandom:      parsedClientHello.ClientRandom,
 		RawBytes:          hs,
 		RawB64:            rawB64,
+		Records:           records,
 	}
 
 	// Check if the first line is HTTP/2

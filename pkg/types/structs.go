@@ -26,6 +26,32 @@ type TLSDetails struct {
 	SessionID    string `json:"session_id"`
 	RawBytes     string `json:"-"`
 	RawB64       string `json:"-"`
+
+	// Records are the headers of the first TLS records the client sent.
+	Records           []TLSRecord        `json:"records,omitempty"`
+	ClientHelloLayout *ClientHelloLayout `json:"client_hello_layout,omitempty"`
+}
+
+type TLSRecord struct {
+	// Type is "handshake", "change_cipher_spec", "alert",
+	// "application_data" or the number of another content type.
+	Type    string `json:"type"`
+	Version uint16 `json:"version"`
+	Length  int    `json:"length"`
+}
+
+// ClientHelloLayout is how the client cut its ClientHello into TLS records
+// and TCP segments.
+type ClientHelloLayout struct {
+	// Records are the lengths of the TLS records that carry it.
+	Records []int `json:"records"`
+	// Segments are the lengths of the TCP segments that carry those
+	// records. They are left out unless the capture saw all of them.
+	Segments []int `json:"segments,omitempty"`
+	// SNISplitByRecord and SNISplitBySegment report a record or segment
+	// boundary inside the server name.
+	SNISplitByRecord  bool  `json:"sni_split_by_record"`
+	SNISplitBySegment *bool `json:"sni_split_by_segment,omitempty"`
 }
 
 type Http1Details struct {
@@ -229,6 +255,20 @@ type TCPIPDetails struct {
 	TCP       TCPDetails     `json:"tcp,omitempty"`
 	TCPSyn    *TCPSynDetails `json:"tcp_syn,omitempty"`
 	P0F       string         `json:"p0f,omitempty"`
+	// Segments are the first segments with data the client sent.
+	Segments []TCPSegment `json:"segments,omitempty"`
+}
+
+type TCPSegment struct {
+	// Offset is where its data starts in the stream.
+	Offset int  `json:"offset"`
+	Length int  `json:"length"`
+	PSH    bool `json:"psh,omitempty"`
+	// TimeMs is the time since the first segment arrived.
+	TimeMs float64 `json:"time_ms"`
+	// Retransmission marks data that an earlier segment already carried,
+	// in full or in part.
+	Retransmission bool `json:"retransmission,omitempty"`
 }
 
 // TCPSynDetails contains the fields observed on the initial client SYN. Unlike
@@ -239,6 +279,7 @@ type TCPSynDetails struct {
 	DstIP         string   `json:"dst_ip"`
 	SrcPort       int      `json:"src_port"`
 	DstPort       int      `json:"dst_port"`
+	Seq           uint32   `json:"seq"`
 	TTL           int      `json:"ttl"`
 	IPID          *int     `json:"ip_id,omitempty"`
 	DF            *bool    `json:"df,omitempty"`

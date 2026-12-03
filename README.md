@@ -98,6 +98,21 @@ unidirectional-stream-types|control-stream-frame-types|qpack-huffman
 
 Stream and frame types are numbers, and reserved GREASE types are replaced with "GREASE". The control stream only shows the frames that arrived before the request was answered. `qpack-huffman` says when the client Huffman-codes header strings: `all`, `none` or `if_shorter`. It is `mixed` if the choices fit none of these, and `undetermined` if they fit more than one, for example when Huffman coding made every string shorter. `http3.qpack` lists how each header field was encoded.
 
+### ClientHello layout
+
+`tls.records` lists the first TLS records the client sent (type, version and length), and `tcpip.segments` lists its first TCP segments with data (stream offset, length, PSH flag, arrival time and retransmissions), when the TCP capture is on. `tls.client_hello_layout` combines them:
+
+```json
+"client_hello_layout": {
+  "records": [1976],
+  "segments": [1448, 533],
+  "sni_split_by_record": false,
+  "sni_split_by_segment": false
+}
+```
+
+Browsers write the ClientHello as one record in one write, so it arrives in as few segments as the MSS allows. A ClientHello in several records, a tiny first segment, or a record or segment boundary inside the server name points to a tool that splits it on purpose to get past DPI.
+
 ### HPACK
 
 Over HTTP/2, `http2.hpack_fingerprint` describes how the client encoded its request headers (RFC 7541 6). Clients differ in when they use Huffman coding, which fields they add to the dynamic table, and which they mark never-indexed. For example, Chrome sends `:path` without indexing unless it is `/`, Go adds it to the table, and nghttp2 (curl, Node) marks short cookies and `authorization` never-indexed.

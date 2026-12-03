@@ -195,6 +195,8 @@
           extensions.append(d);
         });
 
+        const layout = tls.client_hello_layout;
+        const bytesList = (a) => (a?.length ? `${a.join(" + ")} bytes` : undefined);
         const groups = ext("supported_groups")?.supported_groups || [];
         const sigAlgs = ext("signature_algorithms")?.signature_algorithms || [];
 
@@ -211,6 +213,13 @@
               ["JA4_r", tls.ja4_r],
               ["Client random", tls.client_random],
               ["Session ID", tls.session_id],
+              ["ClientHello records", bytesList(layout?.records)],
+              ["ClientHello segments", bytesList(layout?.segments)],
+              [
+                "Server name split",
+                layout ? yesNo(layout.sni_split_by_record || !!layout.sni_split_by_segment) : undefined,
+              ],
+              ["First records", (tls.records || []).map((r) => `${r.type} (${r.length} byte${r.length === 1 ? "" : "s"})`)],
             ]),
             grid(
               block("Cipher suites", list(tls.ciphers || [])),
