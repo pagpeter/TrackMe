@@ -392,6 +392,21 @@
             )
           );
         }
+        const ack = tcp.tcp;
+        if (ack?.ack) {
+          children.push(
+            block(
+              "Handshake ACK",
+              kv([
+                ["Window", ack.window],
+                ["Options", ack.options_order],
+                ["TSval / TSecr", ack.timestamp ? `${ack.timestamp} / ${ack.timestamp_echo_reply ?? 0}` : undefined],
+                ["IP ID", tcp.ip?.id],
+                ["Data", ack.payload_length ? `${ack.payload_length} bytes` : "none"],
+              ])
+            )
+          );
+        }
         if (timing) {
           children.push(
             block(

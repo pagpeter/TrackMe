@@ -36,6 +36,7 @@ type parsedSYNOptions struct {
 	sackPermitted      bool
 	timestamps         bool
 	timestampValue     uint32
+	timestampEcho      uint32
 	zeroTimestamp      bool
 	nonzeroTimestamp2  bool
 	nonzeroEOLPadding  bool
@@ -249,7 +250,8 @@ func parseSYNOptions(raw []byte) parsedSYNOptions {
 			}
 			parsed.timestampValue = binary.BigEndian.Uint32(raw[offset+1 : offset+5])
 			parsed.zeroTimestamp = parsed.timestampValue == 0
-			parsed.nonzeroTimestamp2 = binary.BigEndian.Uint32(raw[offset+5:offset+9]) != 0
+			parsed.timestampEcho = binary.BigEndian.Uint32(raw[offset+5 : offset+9])
+			parsed.nonzeroTimestamp2 = parsed.timestampEcho != 0
 			offset += 9
 
 		default:

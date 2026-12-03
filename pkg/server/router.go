@@ -23,12 +23,12 @@ func cleanIP(ip string) string {
 
 // Router returns bytes, content type, and error that should be sent to the client
 func Router(path string, res types.Response, srv *Server) ([]byte, string, error) {
-	if v, ok := srv.GetTCPFingerprints().Load(res.IP); ok {
-		res.TCPIP = v.(types.TCPIPDetails)
-	}
-	if syn, p0f, ok := srv.TakeTCPSyn(res.IP); ok {
-		res.TCPIP.TCPSyn = &syn
-		res.TCPIP.P0F = p0f
+	if hs, ok := srv.TakeTCPHandshake(res.IP); ok {
+		if hs.ACK != nil {
+			res.TCPIP = *hs.ACK
+		}
+		res.TCPIP.TCPSyn = &hs.SYN
+		res.TCPIP.P0F = hs.P0F
 	}
 	res.Donate = "Please consider donating to keep this API running. Visit https://tls.peet.ws"
 	if res.TLS != nil {

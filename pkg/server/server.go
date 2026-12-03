@@ -4,6 +4,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pagpeter/trackme/pkg/parquet"
@@ -18,7 +19,6 @@ const (
 // State holds all the global state previously scattered across the application
 type State struct {
 	Config             *types.Config
-	TCPFingerprints    sync.Map
 	TCPSynFingerprints sync.Map
 	tcpSynSlots        chan struct{}
 	tcpSynTTL          time.Duration
@@ -29,8 +29,18 @@ type State struct {
 type storedTCPSyn struct {
 	details    types.TCPSynDetails
 	p0f        string
+	ack        atomic.Pointer[types.TCPIPDetails]
 	capturedAt time.Time
 	expiresAt  time.Time
+}
+
+// TCPHandshake is what the capture saw of a connection's TCP handshake.
+type TCPHandshake struct {
+	SYN types.TCPSynDetails
+	P0F string
+	// ACK is the client's first packet after the SYN, which normally ends the
+	// handshake. It is nil if the capture has not seen one.
+	ACK *types.TCPIPDetails
 }
 
 // Server provides access to shared state and functionality
@@ -47,7 +57,6 @@ func newServerWithTCPSynLimits(limit int, ttl time.Duration) *Server {
 	return &Server{
 		State: &State{
 			Config:             &types.Config{},
-			TCPFingerprints:    sync.Map{},
 			TCPSynFingerprints: sync.Map{},
 			tcpSynSlots:        make(chan struct{}, limit),
 			tcpSynTTL:          ttl,
@@ -85,11 +94,6 @@ func (s *Server) CloseParquet() {
 	s.State.Parquet.Close()
 }
 
-// GetTCPFingerprints returns the TCP fingerprints map
-func (s *Server) GetTCPFingerprints() *sync.Map {
-	return &s.State.TCPFingerprints
-}
-
 // StoreTCPSyn records an inbound SYN under the same remote-address string that
 // net.Conn.RemoteAddr returns, allowing the HTTP handler to claim it later.
 func (s *Server) StoreTCPSyn(remoteAddr string, details types.TCPSynDetails, p0f string) {
@@ -120,18 +124,35 @@ func (s *Server) StoreTCPSyn(remoteAddr string, details types.TCPSynDetails, p0f
 	})
 }
 
-// TakeTCPSyn returns and removes the SYN for one accepted connection.
-func (s *Server) TakeTCPSyn(remoteAddr string) (types.TCPSynDetails, string, bool) {
+// StoreTCPAck records the client's first packet after its SYN with the SYN
+// stored for remoteAddr. parse is called only for that packet: later ones, and
+// those of a connection whose SYN was not stored, are ignored.
+func (s *Server) StoreTCPAck(remoteAddr string, parse func() types.TCPIPDetails) {
+	v, ok := s.State.TCPSynFingerprints.Load(remoteAddr)
+	if !ok {
+		return
+	}
+	stored := v.(*storedTCPSyn)
+	if stored.ack.Load() != nil {
+		return
+	}
+	ack := parse()
+	stored.ack.CompareAndSwap(nil, &ack)
+}
+
+// TakeTCPHandshake returns and removes the handshake of one accepted
+// connection.
+func (s *Server) TakeTCPHandshake(remoteAddr string) (TCPHandshake, bool) {
 	v, ok := s.State.TCPSynFingerprints.LoadAndDelete(remoteAddr)
 	if !ok {
-		return types.TCPSynDetails{}, "", false
+		return TCPHandshake{}, false
 	}
 	s.releaseTCPSynSlot()
 	stored, ok := v.(*storedTCPSyn)
 	if !ok || time.Now().After(stored.expiresAt) {
-		return types.TCPSynDetails{}, "", false
+		return TCPHandshake{}, false
 	}
-	return stored.details, stored.p0f, true
+	return TCPHandshake{SYN: stored.details, P0F: stored.p0f, ACK: stored.ack.Load()}, true
 }
 
 // PruneTCPSyn removes SYNs that never reached the HTTP handler (failed TLS
