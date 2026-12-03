@@ -293,31 +293,33 @@
         return wrap;
       };
 
-      const quicBlock = (h3) => {
-        const q = h3.quic || {};
+      const quicSection = (data) => {
+        const q = data.http3.quic;
         const i = q.initial;
-        const body = el("div", "space-y-4");
-        body.append(
+        const packets = q.packets || [];
+        const meta = [i?.version, `${packets.length} packets`, q.packet_number_spaces && `${q.packet_number_spaces} packet numbers`];
+        return section("QUIC", meta.filter(Boolean).join(" · "), [
           kv([
-            ["QUIC fingerprint", q.fingerprint],
-            ["Stream fingerprint", h3.stream_fingerprint],
-            [
-              "First Initial",
-              i &&
-                `DCID ${i.dcid_length} · SCID ${i.scid_length} · token ${i.token_length} · PN ${i.packet_number} · ${i.datagram_size} bytes · ${i.packets} packet(s)`,
-            ],
+            ["Fingerprint", q.fingerprint],
+            ["Version", i?.version],
+            ["Connection IDs", i && `destination ${i.dcid_length} bytes · source ${i.scid_length} bytes`],
+            ["First packet number", i?.packet_number],
+            ["Token", i && `${i.token_length} bytes`],
+            ["First datagram", i && `${i.datagram_size} bytes`],
+            ["First flight", i && `${i.packets} Initial packet${i.packets === 1 ? "" : "s"}`],
             ["Packet numbers", q.packet_number_spaces],
-            ["RTT", q.min_rtt_ms !== undefined ? `${q.min_rtt_ms} ms min · ${q.smoothed_rtt_ms} ms smoothed` : undefined],
-            ["Uni streams", (h3.uni_streams || []).map((s) => `${s.stream_id}: ${s.type}`)],
-            [
-              "Control stream",
-              (h3.control_stream || []).map((f) => (f.priority !== undefined ? `${f.type} ${f.prioritized_element_id}: ${f.priority}` : f.type)),
-            ],
-            ["QPACK Huffman", h3.qpack?.huffman],
-          ])
-        );
-        if ((q.packets || []).length) body.append(packetsTable(q.packets));
-        return block("QUIC", body);
+            ["0-RTT", yesNo(data.http3.used_0rtt)],
+            ["Datagrams", yesNo(data.http3.supports_datagrams)],
+          ]),
+          block(
+            "Round trip times",
+            kv([
+              ["Minimum", ms(q.min_rtt_ms)],
+              ["Smoothed", ms(q.smoothed_rtt_ms)],
+            ])
+          ),
+          packets.length && block("Packets", packetsTable(packets)),
+        ]);
       };
 
       const httpSection = (data) => {
@@ -343,12 +345,17 @@
               "HTTP/3",
               kv([
                 ["Settings", (h3.settings || []).map((s) => `${s.name || s.id} = ${s.value}`)],
-                ["QUIC version", h3.version],
-                ["0-RTT", yesNo(h3.used_0rtt)],
-                ["Datagrams", yesNo(h3.supports_datagrams)],
+                ["Stream fingerprint", h3.stream_fingerprint],
+                ["Uni streams", (h3.uni_streams || []).map((s) => `${s.stream_id}: ${s.type}`)],
+                [
+                  "Control stream",
+                  (h3.control_stream || []).map((f) =>
+                    f.priority !== undefined ? `${f.type} ${f.prioritized_element_id}: ${f.priority}` : f.type
+                  ),
+                ],
+                ["QPACK Huffman", h3.qpack?.huffman],
               ])
             ),
-          h3?.quic && quicBlock(h3),
         ]);
       };
 
@@ -448,7 +455,13 @@
 
         document
           .getElementById("details")
-          .append(tlsSection(tls), httpSection(data), tcpSection(data), rawSection(data));
+          .append(
+            tlsSection(tls),
+            httpSection(data),
+            // The transport: TCP for HTTP/1 and HTTP/2, QUIC for HTTP/3
+            data.http3?.quic ? quicSection(data) : tcpSection(data),
+            rawSection(data)
+          );
 
         document.querySelectorAll("[data-copy]").forEach((s) => s.replaceWith(copyButton(s.dataset.copy)));
       };
