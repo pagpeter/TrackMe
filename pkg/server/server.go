@@ -2,6 +2,7 @@ package server
 
 import (
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,12 +27,20 @@ type State struct {
 	Parquet            *parquet.Logger
 }
 
+// maxTCPSegments is how many of a connection's first data segments are kept.
+// They cover a ClientHello cut into small pieces.
+const maxTCPSegments = 16
+
 type storedTCPSyn struct {
 	details    types.TCPSynDetails
 	p0f        string
 	ack        atomic.Pointer[types.TCPIPDetails]
 	capturedAt time.Time
 	expiresAt  time.Time
+
+	mu           sync.Mutex
+	segments     []types.TCPSegment
+	firstSegment time.Time
 }
 
 // TCPHandshake is what the capture saw of a connection's TCP handshake.
@@ -41,6 +50,8 @@ type TCPHandshake struct {
 	// ACK is the client's first packet after the SYN, which normally ends the
 	// handshake. It is nil if the capture has not seen one.
 	ACK *types.TCPIPDetails
+	// Segments are the client's first segments with data.
+	Segments []types.TCPSegment
 }
 
 // Server provides access to shared state and functionality
@@ -140,6 +151,37 @@ func (s *Server) StoreTCPAck(remoteAddr string, parse func() types.TCPIPDetails)
 	stored.ack.CompareAndSwap(nil, &ack)
 }
 
+// StoreTCPSegment records one of the client's first segments with data, with
+// the SYN stored for remoteAddr.
+func (s *Server) StoreTCPSegment(remoteAddr string, seq uint32, length int, psh bool, at time.Time) {
+	v, ok := s.State.TCPSynFingerprints.Load(remoteAddr)
+	if !ok {
+		return
+	}
+	stored := v.(*storedTCPSyn)
+	stored.mu.Lock()
+	defer stored.mu.Unlock()
+	if len(stored.segments) >= maxTCPSegments {
+		return
+	}
+	if len(stored.segments) == 0 {
+		stored.firstSegment = at
+	}
+	// The SYN takes up the first sequence number.
+	seg := types.TCPSegment{
+		Offset: int(seq - stored.details.Seq - 1),
+		Length: length,
+		PSH:    psh,
+		TimeMs: float64(at.Sub(stored.firstSegment).Microseconds()) / 1000,
+	}
+	for _, earlier := range stored.segments {
+		if seg.Offset < earlier.Offset+earlier.Length && earlier.Offset < seg.Offset+seg.Length {
+			seg.Retransmission = true
+		}
+	}
+	stored.segments = append(stored.segments, seg)
+}
+
 // TakeTCPHandshake returns and removes the handshake of one accepted
 // connection.
 func (s *Server) TakeTCPHandshake(remoteAddr string) (TCPHandshake, bool) {
@@ -152,7 +194,10 @@ func (s *Server) TakeTCPHandshake(remoteAddr string) (TCPHandshake, bool) {
 	if !ok || time.Now().After(stored.expiresAt) {
 		return TCPHandshake{}, false
 	}
-	return TCPHandshake{SYN: stored.details, P0F: stored.p0f, ACK: stored.ack.Load()}, true
+	stored.mu.Lock()
+	segments := slices.Clone(stored.segments)
+	stored.mu.Unlock()
+	return TCPHandshake{SYN: stored.details, P0F: stored.p0f, ACK: stored.ack.Load(), Segments: segments}, true
 }
 
 // PruneTCPSyn removes SYNs that never reached the HTTP handler (failed TLS

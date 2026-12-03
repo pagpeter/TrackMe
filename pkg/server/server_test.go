@@ -95,3 +95,33 @@ func TestTCPHandshakeKeepsTheFirstACK(t *testing.T) {
 		t.Error("an ACK after the handshake was taken should not store anything")
 	}
 }
+
+func TestTCPHandshakeKeepsTheFirstSegments(t *testing.T) {
+	srv := NewServer()
+	addr := "192.0.2.1:54321"
+	// The sequence numbers wrap around past the SYN's.
+	isn := uint32(1<<32 - 10)
+	srv.StoreTCPSyn(addr, types.TCPSynDetails{Seq: isn}, "p0f")
+	t0 := time.Now()
+	srv.StoreTCPSegment(addr, isn+1, 517, false, t0)
+	srv.StoreTCPSegment(addr, isn+1+517, 1200, true, t0.Add(1500*time.Microsecond))
+	srv.StoreTCPSegment(addr, isn+1+100, 417, true, t0.Add(200*time.Millisecond)) // overlaps the first
+	for i := 0; i < maxTCPSegments; i++ {
+		srv.StoreTCPSegment(addr, isn+1+1717+uint32(i), 1, false, t0)
+	}
+
+	hs, _ := srv.TakeTCPHandshake(addr)
+	if len(hs.Segments) != maxTCPSegments {
+		t.Fatalf("%d segments kept, want %d", len(hs.Segments), maxTCPSegments)
+	}
+	first, second, third := hs.Segments[0], hs.Segments[1], hs.Segments[2]
+	if first.Offset != 0 || first.Length != 517 || first.TimeMs != 0 || first.Retransmission {
+		t.Errorf("first segment %+v", first)
+	}
+	if second.Offset != 517 || !second.PSH || second.TimeMs != 1.5 || second.Retransmission {
+		t.Errorf("second segment %+v", second)
+	}
+	if third.Offset != 100 || !third.Retransmission {
+		t.Errorf("third segment %+v", third)
+	}
+}

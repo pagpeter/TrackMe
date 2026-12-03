@@ -1,12 +1,14 @@
 package server
 
 import (
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/pagpeter/trackme/pkg/tls"
+	"github.com/pagpeter/trackme/pkg/tlslayout"
 	"github.com/pagpeter/trackme/pkg/types"
 	"github.com/pagpeter/trackme/pkg/utils"
 )
@@ -29,6 +31,12 @@ func Router(path string, res types.Response, srv *Server) ([]byte, string, error
 		}
 		res.TCPIP.TCPSyn = &hs.SYN
 		res.TCPIP.P0F = hs.P0F
+		res.TCPIP.Segments = hs.Segments
+	}
+	if res.TLS != nil && len(res.TLS.Records) > 0 {
+		if ch, err := hex.DecodeString(res.TLS.RawBytes); err == nil {
+			res.TLS.ClientHelloLayout = tlslayout.ClientHello(res.TLS.Records, ch, res.TCPIP.Segments)
+		}
 	}
 	res.Donate = "Please consider donating to keep this API running. Visit https://tls.peet.ws"
 	if res.TLS != nil {

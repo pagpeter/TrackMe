@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/pagpeter/trackme/pkg/tlslayout"
 	"github.com/pagpeter/trackme/pkg/types"
 )
 
@@ -38,13 +39,15 @@ func (l listener) Accept() (net.Conn, error) {
 }
 
 // Conn records when the server's last handshake flight was written and when
-// the client's first reply to it arrived.
+// the client's first reply to it arrived. Since it sees the raw bytes, it also
+// records how the client cut them into TLS records.
 type Conn struct {
 	net.Conn
 	start        time.Time
 	handshakeRTT time.Duration
 	lastWrite    atomic.Int64 // ns since start, 0 = none
 	reply        atomic.Int64 // ns since start, 0 = none
+	records      tlslayout.Scanner
 }
 
 func (c *Conn) Write(b []byte) (int, error) {
@@ -60,8 +63,16 @@ func (c *Conn) Read(b []byte) (int, error) {
 	if n > 0 && c.reply.Load() == 0 && c.lastWrite.Load() != 0 {
 		c.reply.CompareAndSwap(0, c.since())
 	}
+	c.records.Write(b[:n])
 	return n, err
 }
+
+// Records returns the headers of the first TLS records the client sent.
+func (c *Conn) Records() []types.TLSRecord { return c.records.Records() }
+
+// ClientHello returns the client's ClientHello handshake message, put back
+// together from the records it came in, or nil if it is incomplete.
+func (c *Conn) ClientHello() []byte { return c.records.ClientHello() }
 
 func (c *Conn) since() int64 { return max(1, int64(time.Since(c.start))) }
 
