@@ -559,7 +559,9 @@ func parseRawExtensions(exts []Extension, chp ClientHello) ([]interface{}, Clien
 			}
 			tmp = c
 		default:
-			if types.IsGrease("0x" + strings.ToUpper(ext.Type)) {
+			if v, ok := parseNewerExtension(t, d); ok {
+				tmp = v
+			} else if types.IsGrease("0x" + strings.ToUpper(ext.Type)) {
 				tmp = struct {
 					Name string `json:"name"`
 				}{

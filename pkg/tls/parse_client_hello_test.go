@@ -62,6 +62,13 @@ func FuzzClientHello(f *testing.F) {
 			ext("4469", "0003026832"),
 			ext("001b", "03000200"),
 		),
+		clientHello(
+			ext("fe0d", "00"+"0001"+"0001"+"2a"+"0020"+strings.Repeat("ab", 32)+"0004"+"deadbeef"),
+			ext("0029", "000a"+"0004aabbccdd"+"00000064"+"0021"+"20"+strings.Repeat("00", 32)),
+			ext("0039", "0104"+"80007530"+"0f04"+"01020304"+"6ab200"+"1b0100"),
+			ext("001c", "4001"),
+			ext("003a", "0201"),
+		),
 	} {
 		b, _ := hex.DecodeString(s)
 		f.Add(b)
